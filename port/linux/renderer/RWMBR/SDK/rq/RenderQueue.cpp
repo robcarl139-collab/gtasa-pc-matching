@@ -84,10 +84,9 @@ static void TraceRate()
 
 RenderQueue::RenderQueue()
 #if defined(__ANDROID__)
-    // SDL2 restores EGL on its event thread. Keep GL on that same thread
-    // during this experiment, rather than transferring a stale context.
-    : multiThread(false),
-      useMutex(false) // Android's synchronous queue has no consumer thread.
+    // Start with a worker; the Android background event returns EGL to SDL's event thread.
+    : multiThread(true),
+      useMutex(true) // Synchronize with worker until first Android background event.
 #else
     : multiThread(true),
       useMutex(true)
