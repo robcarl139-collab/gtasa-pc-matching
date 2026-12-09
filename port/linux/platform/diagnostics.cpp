@@ -688,7 +688,7 @@ void ReportIcds()
 
 #if defined(DIAGNOSE_VULKAN_DEVICES)
 // the Vulkan loader's instance and devices, each with what the renderer needs, as RQVKDevice.cpp's Open checks it
-void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader = NULL)
+void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader = NULL, void *probeWindow = NULL)
 {
     Section("Vulkan (the Vulkan renderer's: 1.3, VK_KHR_swapchain, VK_KHR_push_descriptor, dynamic rendering)");
     void *library = customLoader ? customLoader : dlopen(VULKAN_LIBRARY, RTLD_LAZY | RTLD_LOCAL);
@@ -772,9 +772,9 @@ void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader 
     PFN_vkDestroySurfaceKHR destroySurface = NULL;
     PFN_vkGetPhysicalDeviceSurfaceSupportKHR surfaceSupport = NULL;
     if (customLoader) {
-        SDL_Window *activeWindow = SDL_GL_GetCurrentWindow();
+        SDL_Window *activeWindow = (SDL_Window *)probeWindow;
         // The render worker may own EGL; the Android window remains SDL's first window.
-        if (!activeWindow) activeWindow = SDL_GetWindowFromID(1);
+        if (!activeWindow) fprintf(stderr, "turnip test18: no dedicated Vulkan window\n");
         SDL_SysWMinfo wm;
         SDL_VERSION(&wm.version);
         PFN_vkCreateAndroidSurfaceKHR createSurface =
@@ -1072,19 +1072,22 @@ void PortDiagnosticsPrintLine()
     if (!vulkan)
         line += "; Vulkan " + LoaderVersion() + ", not used";
     fprintf(stderr, "%s\n", line.c_str());
+}
+
 #if defined(__ANDROID__)
-    static bool probed = false;
-    if (!probed) {
-        probed = true;
-        fprintf(stderr, "vulkan probe: Test 14 begin (OpenGL renderer unchanged)\n");
-#if defined(DIAGNOSE_VULKAN_DEVICES)
-        std::vector<std::string> verdicts;
-        ReportVulkanDevices(verdicts);
-        for (size_t i = 0; i < verdicts.size(); ++i)
-            fprintf(stderr, "vulkan probe: %s\n", verdicts[i].c_str());
-#else
-        fprintf(stderr, "vulkan probe: Vulkan headers unavailable\n");
-#endif
+extern "C" int PortTurnipStandaloneProbe()
+{
+    fprintf(stderr, "turnip test18: dedicated Vulkan window, no EGL context\n");
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
+        fprintf(stderr, "turnip test18: SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    SDL_Window *probeWindow = SDL_CreateWindow("Turnip probe", 0, 0, 640, 480, SDL_WINDOW_VULKAN);
+    if (!probeWindow) {
+        fprintf(stderr, "turnip test18: SDL_CreateWindow failed: %s\n", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
 #if defined(DIAGNOSE_VULKAN_DEVICES)
         const char *user = getenv("GTASA_USER_DIR");
         Dl_info module;
@@ -1102,18 +1105,22 @@ void PortDiagnosticsPrintLine()
                         "libvulkan_freedreno.so", NULL, NULL);
                     if (custom) {
                         std::vector<std::string> customVerdicts;
-                        ReportVulkanDevices(customVerdicts, custom);
+                        ReportVulkanDevices(customVerdicts, custom, probeWindow);
                         for (size_t i = 0; i < customVerdicts.size(); ++i)
                             fprintf(stderr, "turnip probe: %s\n", customVerdicts[i].c_str());
                     } else fprintf(stderr, "turnip probe: custom loader failed\n");
                 } else fprintf(stderr, "turnip probe: no private driver installed\n");
             }
         }
+#else
+    fprintf(stderr, "turnip test18: Vulkan headers unavailable\n");
 #endif
-        fprintf(stderr, "vulkan probe: end\n");
-    }
-#endif
+    SDL_DestroyWindow(probeWindow);
+    SDL_Quit();
+    fprintf(stderr, "turnip test18: probe finished; normal launch uses OpenGL\n");
+    return 0;
 }
+#endif
 
 int PortDiagnose()
 {
