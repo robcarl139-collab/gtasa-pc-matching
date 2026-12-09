@@ -87,7 +87,7 @@ RenderQueue::RenderQueue()
     // SDL2 restores EGL on its event thread. Keep GL on that same thread
     // during this experiment, rather than transferring a stale context.
     : multiThread(false),
-      useMutex(true)
+      useMutex(false) // Android's synchronous queue has no consumer thread.
 #else
     : multiThread(true),
       useMutex(true)
