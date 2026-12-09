@@ -70,6 +70,7 @@ pthread_t eventThread;
 // SDL 2.30.9 backs up EGL on the event thread after delivering background events.
 // Drain and stop the worker before that backup. Keep synchronous rendering thereafter.
 bool handingOffContext = false;
+bool androidBackgroundWait = false;
 int SDLCALL AndroidBackgroundWatch(void *, SDL_Event *event)
 {
     if (event->type == SDL_APP_WILLENTERBACKGROUND &&
@@ -78,6 +79,10 @@ int SDLCALL AndroidBackgroundWatch(void *, SDL_Event *event)
         PortRendererClose();
         handingOffContext = false;
         fprintf(stderr, "android lifecycle: renderer handed back to event thread\n");
+        if (!androidBackgroundWait) {
+            androidBackgroundWait = true;
+            PortHangWaitForUser(true);
+        }
     }
     return 1;
 }
@@ -552,6 +557,13 @@ bool PortWindowInitialise()
 
 void PortWindowShutdown()
 {
+#if defined(__ANDROID__)
+    SDL_DelEventWatch(AndroidBackgroundWatch, NULL);
+    if (androidBackgroundWait) {
+        androidBackgroundWait = false;
+        PortHangWaitForUser(false);
+    }
+#endif
     if (pumpTrace && longestGapUntil)
         fprintf(stderr, "SDL2: longest gap between event pumps %.0f ms, until %s\n", longestGap / 1e6, longestGapUntil);
     ClosePads();
@@ -1075,6 +1087,10 @@ bool PortWindowPollEvent(PortEvent *event)
             fprintf(stderr, "android lifecycle: SDL event %u\n", (unsigned)sdl.type);
             // PollEvent returns after SDL's EGL restoration, unlike the event watch.
             if (sdl.type == SDL_APP_DIDENTERFOREGROUND) {
+                if (androidBackgroundWait) {
+                    androidBackgroundWait = false;
+                    PortHangWaitForUser(false);
+                }
                 if (context && SDL_GL_GetCurrentContext() == context) {
                     if (PortRendererResumeWorker())
                         fprintf(stderr, "android lifecycle: render worker restarted\n");
