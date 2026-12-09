@@ -145,6 +145,16 @@ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rq)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/rq/rq_backends.h
      "// written by port/android/game/CMakeLists.txt\n#define GTASA_RQ_BACKENDS RQ_BACKEND(\"gles2\", )\n")
 
+file(GLOB RQ_VULKAN_SOURCES ${RQ_DIR}/vulkan/*.cpp)
+add_library(gtasa_vulkan_compilecheck OBJECT ${RQ_VULKAN_SOURCES} ${RQ_DIR}/RQBackendTable.cpp)
+target_link_libraries(gtasa_vulkan_compilecheck PRIVATE gtasa_port_flags SDL2::SDL2)
+target_include_directories(gtasa_vulkan_compilecheck PRIVATE
+    ${RENDERER_DIR} ${REPO_ROOT}/src/Game ${REPO_ROOT}/src/RenderWare ${SHADERC_INCLUDE_DIR})
+target_compile_definitions(gtasa_vulkan_compilecheck PRIVATE
+    "RQ_BACKEND_DESCRIPTION=\"Vulkan (rq/vulkan)\"" RQ_BACKEND_VULKAN_WINDOW=1)
+set_source_files_properties(${RQ_VULKAN_SOURCES} PROPERTIES COMPILE_OPTIONS "-std=gnu++11;-w")
+set_property(SOURCE ${RQ_DIR}/RQBackendTable.cpp APPEND PROPERTY COMPILE_OPTIONS "-std=gnu++11")
+
 add_library(gtasa_renderer OBJECT ${RENDERER_SOURCES})
 target_link_libraries(gtasa_renderer PRIVATE gtasa_port_flags SDL2::SDL2)
 target_include_directories(gtasa_renderer PRIVATE
