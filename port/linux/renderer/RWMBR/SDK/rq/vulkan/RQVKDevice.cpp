@@ -387,6 +387,15 @@ bool MakeSwapchain()
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = caps.currentTransform;
+#if defined(__ANDROID__)
+    // The game draws in window coordinates, not in the panel's natural orientation.
+    // Let Android's compositor perform the rotation when identity is supported.
+    if (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+        info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    fprintf(stderr, "renderer: Android surface transform current=%u supported=0x%x chosen=%u extent=%ux%u drawable=%dx%d\n",
+        (unsigned)caps.currentTransform, (unsigned)caps.supportedTransforms,
+        (unsigned)info.preTransform, extent.width, extent.height, width, height);
+#endif
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if (!(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR))
         info.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
