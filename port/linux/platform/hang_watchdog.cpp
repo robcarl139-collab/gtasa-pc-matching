@@ -64,6 +64,10 @@ void (*describeGame)(char *text, unsigned size);
 sem_t wake;
 volatile sig_atomic_t demanded;
 bool started;
+static bool watchdogStopping;
+static bool watchdogJoinable;
+static pthread_t watchdogThread;
+static struct sigaction oldCapture, oldQuit, oldUsr1;
 
 // ---- the backtraces, each taken by its thread in the signal's handler ----
 
@@ -487,6 +491,8 @@ void *WatchdogMain(void *)
         until.tv_sec += 1;
         while (sem_timedwait(&wake, &until) != 0 && errno == EINTR) {
         }
+        if (__atomic_load_n(&watchdogStopping, __ATOMIC_ACQUIRE))
+            break;
         if (demanded) {
             demanded = 0;
             Report("asked for (SIGQUIT or SIGUSR1)");
@@ -521,6 +527,9 @@ void PortHangWatchdogStart(void (*describe)(char *text, unsigned size))
     if (started)
         return;
     started = true;
+    __atomic_store_n(&watchdogStopping, false, __ATOMIC_RELEASE);
+    demanded = 0;
+    userWaits = 0;
     describeGame = describe;
     mainTid = CurrentTid();
     const char *setting = getenv("GTASA_PORT_HANG_SECONDS");
@@ -535,10 +544,10 @@ void PortHangWatchdogStart(void (*describe)(char *text, unsigned size))
     memset(&action, 0, sizeof(action));
     action.sa_handler = CaptureHandler;
     action.sa_flags = SA_RESTART;
-    sigaction(captureSignal, &action, NULL);
+    sigaction(captureSignal, &action, &oldCapture);
     action.sa_handler = DemandHandler;
-    sigaction(SIGQUIT, &action, NULL);
-    sigaction(SIGUSR1, &action, NULL);
+    sigaction(SIGQUIT, &action, &oldQuit);
+    sigaction(SIGUSR1, &action, &oldUsr1);
     PortHangBeat();
     // the watchdog's own thread takes neither signal: they're for the others, and wake it through the semaphore
     sigset_t blocked, previous;
@@ -547,12 +556,25 @@ void PortHangWatchdogStart(void (*describe)(char *text, unsigned size))
     sigaddset(&blocked, SIGQUIT);
     sigaddset(&blocked, SIGUSR1);
     pthread_sigmask(SIG_BLOCK, &blocked, &previous);
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, WatchdogMain, NULL) == 0) {
-        pthread_setname_np(thread, "HangWatchdog");
-        pthread_detach(thread);
-    }
+    watchdogJoinable = pthread_create(&watchdogThread, NULL, WatchdogMain, NULL) == 0;
+    if (watchdogJoinable)
+        pthread_setname_np(watchdogThread, "HangWatchdog");
     pthread_sigmask(SIG_SETMASK, &previous, NULL);
+}
+
+void PortHangWatchdogStop()
+{
+    if (!started) return;
+    __atomic_store_n(&watchdogStopping, true, __ATOMIC_RELEASE);
+    sem_post(&wake);
+    if (watchdogJoinable) pthread_join(watchdogThread, NULL);
+    watchdogJoinable = false;
+    sigaction(captureSignal, &oldCapture, NULL);
+    sigaction(SIGQUIT, &oldQuit, NULL);
+    sigaction(SIGUSR1, &oldUsr1, NULL);
+    sem_destroy(&wake);
+    started = false;
+    fprintf(stderr, "hang watchdog: stopped at game exit\n");
 }
 
 void PortDescribeAddress(const void *address, char *text, unsigned size)
@@ -600,6 +622,7 @@ void PortWaitNote(const char *what, const void *object)
 #else  // macOS: no /proc to read the threads from; the watchdog isn't there yet
 
 void PortHangWatchdogStart(void (*)(char *, unsigned)) {}
+void PortHangWatchdogStop() {}
 void PortHangBeat() {}
 void PortHangWaitForUser(bool) {}
 void PortDescribeAddress(const void *address, char *text, unsigned size) { snprintf(text, size, "%p", address); }
