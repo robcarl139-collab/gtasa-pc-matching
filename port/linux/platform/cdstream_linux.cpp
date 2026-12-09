@@ -166,7 +166,7 @@ int CdStreamRead(int cid, void *pBuffer, unsigned int posn, unsigned int size)
     if (cid < 0 || cid >= numChannels || image >= MAX_CDIMAGES || !readerRunning)
         return 0;
     if (!size)
-        return 1;
+        return 1; // Empty requests must not occupy the reader queue.
     lastPosnRead = posn + size;
     pthread_mutex_lock(&lock);
     Channel &channel = channels[cid];
