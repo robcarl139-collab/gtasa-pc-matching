@@ -18,6 +18,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#if defined(__ANDROID__)
+#include <sys/mman.h>
+#endif
 #include <unistd.h>
 
 #define CDSTREAM_SECTOR_SIZE 2048
@@ -34,11 +37,19 @@ struct Channel
     unsigned int size;  // sectors still to read: nonzero while queued or reading
     void *buffer;
     int file;
+#if defined(__ANDROID__)
+    const char *mapping;
+    size_t mappingLength;
+#endif
     bool loading;
     int error;
 };
 
 int imageFiles[MAX_CDIMAGES];
+#if defined(__ANDROID__)
+const char *imageMaps[MAX_CDIMAGES];
+size_t imageLengths[MAX_CDIMAGES];
+#endif
 int numChannels;
 Channel *channels;
 int lastPosnRead;
@@ -68,10 +79,22 @@ void *ReaderMain(void *)
         void *buffer = channel.buffer;
         size_t bytes = (size_t)channel.size * CDSTREAM_SECTOR_SIZE;
         off_t offset = (off_t)channel.posn * CDSTREAM_SECTOR_SIZE;
+#if defined(__ANDROID__)
+        const char *mapping = channel.mapping;
+        size_t mappingLength = channel.mappingLength;
+#endif
         pthread_mutex_unlock(&lock);
 
         int error = 0;
         size_t total = 0;
+#if defined(__ANDROID__)
+        // Read-only assets: let the kernel page cache serve repeated reads without FUSE pread calls.
+        if (mapping && offset >= 0 && (unsigned long long)offset <= mappingLength &&
+            bytes <= mappingLength - (size_t)offset) {
+            memcpy(buffer, mapping + (size_t)offset, bytes);
+            total = bytes;
+        }
+#endif
         while (total < bytes) {
             ssize_t got = pread(file, (char *)buffer + total, bytes - total, offset + total);
             if (got < 0 && errno == EINTR)
@@ -133,6 +156,16 @@ void CdStreamShutdown()
         pthread_join(reader, NULL);
         readerRunning = false;
     }
+    // Reader has stopped; no mapping can still be in use.
+    for (int i = 0; i < MAX_CDIMAGES; ++i) {
+#if defined(__ANDROID__)
+        if (imageMaps[i]) munmap((void *)imageMaps[i], imageLengths[i]);
+        imageMaps[i] = NULL;
+        imageLengths[i] = 0;
+#endif
+        if (imageFiles[i] >= 0) close(imageFiles[i]);
+        imageFiles[i] = -1;
+    }
     delete[] queue;
     delete[] channels;
     queue = NULL;
@@ -155,6 +188,19 @@ int CdStreamOpen(const char *pFilename, bool)
     imageFiles[i] = open(path.c_str(), O_RDONLY);
     if (imageFiles[i] < 0)
         return 0;
+#if defined(__ANDROID__)
+    struct stat info;
+    if (fstat(imageFiles[i], &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 &&
+        (unsigned long long)info.st_size <= (unsigned long long)(size_t)-1) {
+        size_t length = (size_t)info.st_size;
+        void *map = mmap(NULL, length, PROT_READ, MAP_PRIVATE, imageFiles[i], 0);
+        if (map != MAP_FAILED) {
+            imageMaps[i] = (const char *)map;
+            imageLengths[i] = length;
+            fprintf(stderr, "streaming: mapped %s (%llu bytes)\n", pFilename, (unsigned long long)length);
+        }
+    }
+#endif
     strncpy(gCdImageNames[i], pFilename, sizeof(gCdImageNames[i]) - 1);
     gCdImageNames[i][sizeof(gCdImageNames[i]) - 1] = '\0';
     return i << CDSTREAM_IMAGE_SHIFT;
@@ -175,6 +221,10 @@ int CdStreamRead(int cid, void *pBuffer, unsigned int posn, unsigned int size)
         return 0;
     }
     channel.file = imageFiles[image];
+#if defined(__ANDROID__)
+    channel.mapping = imageMaps[image];
+    channel.mappingLength = imageLengths[image];
+#endif
     channel.error = 0;
     channel.posn = posn & CDSTREAM_SECTOR_MASK;
     channel.size = size;
@@ -232,6 +282,11 @@ void CdStreamRemoveImages()
     for (int i = 0; i < numChannels; i++)
         CdStreamSync(i);
     for (int i = 0; i < MAX_CDIMAGES; i++) {
+#if defined(__ANDROID__)
+        if (imageMaps[i]) munmap((void *)imageMaps[i], imageLengths[i]);
+        imageMaps[i] = NULL;
+        imageLengths[i] = 0;
+#endif
         if (imageFiles[i] >= 0)
             close(imageFiles[i]);
         imageFiles[i] = -1;
