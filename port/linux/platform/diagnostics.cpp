@@ -688,6 +688,165 @@ void ReportIcds()
 
 #if defined(DIAGNOSE_VULKAN_DEVICES)
 // the Vulkan loader's instance and devices, each with what the renderer needs, as RQVKDevice.cpp's Open checks it
+
+#if defined(__ANDROID__)
+static void Test19Present(PFN_vkGetInstanceProcAddr ip, VkInstance instance,
+                          PFN_vkGetDeviceProcAddr dp, VkPhysicalDevice gpu,
+                          VkDevice dev, uint32_t family, VkSurfaceKHR surface)
+{
+#define IFN(n) PFN_##n n = (PFN_##n)ip(instance, #n)
+#define DFN(n) PFN_##n n = (PFN_##n)dp(dev, #n)
+    IFN(vkGetPhysicalDeviceSurfaceSupportKHR);
+    IFN(vkGetPhysicalDeviceSurfaceCapabilitiesKHR);
+    IFN(vkGetPhysicalDeviceSurfaceFormatsKHR);
+    DFN(vkCreateSwapchainKHR);
+    DFN(vkDestroySwapchainKHR);
+    DFN(vkGetSwapchainImagesKHR);
+    DFN(vkAcquireNextImageKHR);
+    DFN(vkGetDeviceQueue);
+    DFN(vkCreateCommandPool);
+    DFN(vkDestroyCommandPool);
+    DFN(vkAllocateCommandBuffers);
+    DFN(vkBeginCommandBuffer);
+    DFN(vkEndCommandBuffer);
+    DFN(vkCmdPipelineBarrier);
+    DFN(vkCmdClearColorImage);
+    DFN(vkCreateSemaphore);
+    DFN(vkDestroySemaphore);
+    DFN(vkQueueSubmit);
+    DFN(vkQueuePresentKHR);
+    DFN(vkDeviceWaitIdle);
+#undef IFN
+#undef DFN
+    if (!vkGetPhysicalDeviceSurfaceSupportKHR || !vkGetPhysicalDeviceSurfaceCapabilitiesKHR ||
+        !vkGetPhysicalDeviceSurfaceFormatsKHR || !vkCreateSwapchainKHR || !vkDestroySwapchainKHR ||
+        !vkGetSwapchainImagesKHR || !vkAcquireNextImageKHR || !vkGetDeviceQueue ||
+        !vkCreateCommandPool || !vkDestroyCommandPool || !vkAllocateCommandBuffers ||
+        !vkBeginCommandBuffer || !vkEndCommandBuffer || !vkCmdPipelineBarrier || !vkCmdClearColorImage ||
+        !vkCreateSemaphore || !vkDestroySemaphore || !vkQueueSubmit || !vkQueuePresentKHR || !vkDeviceWaitIdle) {
+        fprintf(stderr, "turnip test19: missing Vulkan entry point\n");
+        return;
+    }
+    VkSwapchainKHR chain = 0;
+    VkCommandPool pool = 0;
+    VkSemaphore acquired = 0, rendered = 0;
+    VkQueue queue = NULL;
+    vkGetDeviceQueue(dev, family, 0, &queue);
+#define TRY(call) if ((result = (call)) != VK_SUCCESS) { fprintf(stderr, "turnip test19: %s = %d\n", #call, (int)result); break; }
+    do {
+        VkResult result;
+        VkBool32 supported = VK_FALSE;
+        TRY(vkGetPhysicalDeviceSurfaceSupportKHR(gpu, family, surface, &supported));
+        if (!supported) { fprintf(stderr, "turnip test19: no present queue\n"); break; }
+        VkSurfaceCapabilitiesKHR caps;
+        TRY(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps));
+        if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+            fprintf(stderr, "turnip test19: surface lacks transfer destination usage\n"); break;
+        }
+        uint32_t n = 0;
+        TRY(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n));
+        if (!n) break;
+        std::vector<VkSurfaceFormatKHR> formats(n);
+        TRY(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n, &formats[0]));
+        VkSurfaceFormatKHR format = formats[0];
+        if (format.format == VK_FORMAT_UNDEFINED) format.format = VK_FORMAT_R8G8B8A8_UNORM;
+        VkExtent2D extent = caps.currentExtent;
+        if (extent.width == UINT32_MAX) {
+            extent.width = 640; extent.height = 480;
+            if (extent.width < caps.minImageExtent.width) extent.width = caps.minImageExtent.width;
+            if (extent.width > caps.maxImageExtent.width) extent.width = caps.maxImageExtent.width;
+            if (extent.height < caps.minImageExtent.height) extent.height = caps.minImageExtent.height;
+            if (extent.height > caps.maxImageExtent.height) extent.height = caps.maxImageExtent.height;
+        }
+        if (!extent.width || !extent.height) { fprintf(stderr, "turnip test19: zero extent\n"); break; }
+        VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if (!(caps.supportedCompositeAlpha & alpha))
+            alpha = (VkCompositeAlphaFlagBitsKHR)(caps.supportedCompositeAlpha & (~caps.supportedCompositeAlpha + 1u));
+        VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+        ci.surface = surface;
+        ci.minImageCount = caps.minImageCount;
+        ci.imageFormat = format.format;
+        ci.imageColorSpace = format.colorSpace;
+        ci.imageExtent = extent;
+        ci.imageArrayLayers = 1;
+        ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        ci.preTransform = caps.currentTransform;
+        ci.compositeAlpha = alpha;
+        ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+        ci.clipped = VK_TRUE;
+        TRY(vkCreateSwapchainKHR(dev, &ci, NULL, &chain));
+        fprintf(stderr, "turnip test19: vkCreateSwapchainKHR = 0 (%ux%u)\n", extent.width, extent.height);
+        n = 0;
+        TRY(vkGetSwapchainImagesKHR(dev, chain, &n, NULL));
+        if (!n) break;
+        std::vector<VkImage> images(n);
+        TRY(vkGetSwapchainImagesKHR(dev, chain, &n, &images[0]));
+        VkSemaphoreCreateInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        TRY(vkCreateSemaphore(dev, &si, NULL, &acquired));
+        TRY(vkCreateSemaphore(dev, &si, NULL, &rendered));
+        uint32_t index = 0;
+        result = vkAcquireNextImageKHR(dev, chain, 2000000000ULL, acquired, 0, &index);
+        fprintf(stderr, "turnip test19: vkAcquireNextImageKHR = %d\n", (int)result);
+        if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) break;
+        if (index >= n) break;
+        VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pi.queueFamilyIndex = family;
+        TRY(vkCreateCommandPool(dev, &pi, NULL, &pool));
+        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = pool; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount = 1;
+        VkCommandBuffer cmd = NULL;
+        TRY(vkAllocateCommandBuffers(dev, &ai, &cmd));
+        VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        TRY(vkBeginCommandBuffer(cmd, &bi));
+        VkImageMemoryBarrier barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = images[index];
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.levelCount = barrier.subresourceRange.layerCount = 1;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 0, NULL, 0, NULL, 1, &barrier);
+        VkClearColorValue color;
+        color.float32[0] = 0.05f; color.float32[1] = 0.8f; color.float32[2] = 0.2f; color.float32[3] = 1.0f;
+        vkCmdClearColorImage(cmd, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1, &barrier.subresourceRange);
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = 0;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                             0, 0, NULL, 0, NULL, 1, &barrier);
+        TRY(vkEndCommandBuffer(cmd));
+        VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        VkSubmitInfo submit = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.waitSemaphoreCount = 1; submit.pWaitSemaphores = &acquired; submit.pWaitDstStageMask = &stage;
+        submit.commandBufferCount = 1; submit.pCommandBuffers = &cmd;
+        submit.signalSemaphoreCount = 1; submit.pSignalSemaphores = &rendered;
+        TRY(vkQueueSubmit(queue, 1, &submit, 0));
+        fprintf(stderr, "turnip test19: vkQueueSubmit = 0\n");
+        VkPresentInfoKHR present = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        present.waitSemaphoreCount = 1; present.pWaitSemaphores = &rendered;
+        present.swapchainCount = 1; present.pSwapchains = &chain; present.pImageIndices = &index;
+        result = vkQueuePresentKHR(queue, &present);
+        fprintf(stderr, "turnip test19: vkQueuePresentKHR = %d\n", (int)result);
+        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
+            VkResult idle = vkDeviceWaitIdle(dev);
+            fprintf(stderr, "turnip test19: device idle = %d\n", (int)idle);
+            SDL_Delay(1500);
+        }
+    } while (false);
+#undef TRY
+    vkDeviceWaitIdle(dev);
+    if (pool) vkDestroyCommandPool(dev, pool, NULL);
+    if (rendered) vkDestroySemaphore(dev, rendered, NULL);
+    if (acquired) vkDestroySemaphore(dev, acquired, NULL);
+    if (chain) vkDestroySwapchainKHR(dev, chain, NULL);
+}
+#endif
+
 void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader = NULL, void *probeWindow = NULL)
 {
     Section("Vulkan (the Vulkan renderer's: 1.3, VK_KHR_swapchain, VK_KHR_push_descriptor, dynamic rendering)");
@@ -878,6 +1037,9 @@ void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader 
                     fprintf(stderr, "turnip test16: dynamic rendering command %s; push descriptors command %s\n",
                         getDeviceProc(testDevice, "vkCmdBeginRendering") ? "available" : "missing",
                         getDeviceProc(testDevice, "vkCmdPushDescriptorSetKHR") ? "available" : "missing");
+#if defined(__ANDROID__)
+                    if (testSurface && destroy) Test19Present(getProc, instance, getDeviceProc, devices[i], testDevice, q, testSurface);
+#endif
                     if (destroy) destroy(testDevice, NULL);
                 }
                 break;
