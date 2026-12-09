@@ -1787,6 +1787,13 @@ int main(int argc, char **argv)
         sigaction(SIGABRT, &action, NULL);
     }
     PortHangWatchdogStart(DescribeGameForHang);
+    extern void PortHangWatchdogStop();
+    struct WatchdogSessionGuard {
+        ~WatchdogSessionGuard() {
+            fprintf(stderr, "game lifecycle: main function exiting\n");
+            PortHangWatchdogStop();
+        }
+    } watchdogSessionGuard;
 
     if (!PortWindowInitialise())
         return 1;
