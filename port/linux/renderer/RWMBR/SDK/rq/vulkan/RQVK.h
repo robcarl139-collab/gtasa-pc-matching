@@ -9,7 +9,11 @@
 // swap's pass to the window turns the back buffer the right way up.
 #pragma once
 
+#if defined(__ANDROID__)
+#include <volk.h>
+#else
 #include <vulkan/vulkan.h>
+#endif
 
 #include <string>
 #include <vector>
