@@ -16,6 +16,9 @@
 
 #include <dirent.h>
 #include <dlfcn.h>
+#if defined(__ANDROID__)
+#include <adrenotools/driver.h>
+#endif
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -682,10 +685,10 @@ void ReportIcds()
 
 #if defined(DIAGNOSE_VULKAN_DEVICES)
 // the Vulkan loader's instance and devices, each with what the renderer needs, as RQVKDevice.cpp's Open checks it
-void ReportVulkanDevices(std::vector<std::string> &verdicts)
+void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader = NULL)
 {
     Section("Vulkan (the Vulkan renderer's: 1.3, VK_KHR_swapchain, VK_KHR_push_descriptor, dynamic rendering)");
-    void *library = dlopen(VULKAN_LIBRARY, RTLD_LAZY | RTLD_LOCAL);
+    void *library = customLoader ? customLoader : dlopen(VULKAN_LIBRARY, RTLD_LAZY | RTLD_LOCAL);
     if (!library) {
         const char *error = dlerror();
         printf("  %s doesn't load: %s\n", VULKAN_LIBRARY, error ? error : "?");
@@ -989,6 +992,31 @@ void PortDiagnosticsPrintLine()
             fprintf(stderr, "vulkan probe: %s\n", verdicts[i].c_str());
 #else
         fprintf(stderr, "vulkan probe: Vulkan headers unavailable\n");
+#endif
+#if defined(DIAGNOSE_VULKAN_DEVICES)
+        const char *user = getenv("GTASA_USER_DIR");
+        Dl_info module;
+        if (user && dladdr((void *)&PortDiagnosticsPrintLine, &module) && module.dli_fname) {
+            std::string hooks(module.dli_fname);
+            size_t slash = hooks.find_last_of('/');
+            if (slash != std::string::npos) {
+                hooks.resize(slash + 1);
+                std::string dir = std::string(user) + "/turnip/";
+                std::string driver = dir + "libvulkan_freedreno.so";
+                if (access(driver.c_str(), R_OK) == 0) {
+                    fprintf(stderr, "turnip probe: opening private driver\n");
+                    void *custom = adrenotools_open_libvulkan(RTLD_NOW | RTLD_LOCAL,
+                        ADRENOTOOLS_DRIVER_CUSTOM, NULL, hooks.c_str(), dir.c_str(),
+                        "libvulkan_freedreno.so", NULL, NULL);
+                    if (custom) {
+                        std::vector<std::string> customVerdicts;
+                        ReportVulkanDevices(customVerdicts, custom);
+                        for (size_t i = 0; i < customVerdicts.size(); ++i)
+                            fprintf(stderr, "turnip probe: %s\n", customVerdicts[i].c_str());
+                    } else fprintf(stderr, "turnip probe: custom loader failed\n");
+                } else fprintf(stderr, "turnip probe: no private driver installed\n");
+            }
+        }
 #endif
         fprintf(stderr, "vulkan probe: end\n");
     }
