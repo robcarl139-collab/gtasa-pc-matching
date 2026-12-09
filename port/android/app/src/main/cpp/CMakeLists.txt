@@ -68,7 +68,7 @@ if(NOT EXISTS "${SHADERC_NDK_DIR}/Android.mk")
     message(FATAL_ERROR "NDK shaderc sources missing: ${SHADERC_NDK_DIR}")
 endif()
 set(SHADERC_BUILD "${CMAKE_BINARY_DIR}/shaderc-ndk")
-set(SHADERC_ARCHIVE "${SHADERC_BUILD}/libs/arm64-v8a/libshaderc_combined.a")
+set(SHADERC_ARCHIVE "${SHADERC_BUILD}/obj/local/arm64-v8a/libshaderc_combined.a")
 add_custom_command(OUTPUT "${SHADERC_ARCHIVE}"
     COMMAND "${ANDROID_NDK}/ndk-build" -C "${SHADERC_NDK_DIR}"
         NDK_PROJECT_PATH=null APP_BUILD_SCRIPT=${SHADERC_NDK_DIR}/Android.mk
@@ -77,6 +77,9 @@ add_custom_command(OUTPUT "${SHADERC_ARCHIVE}"
         -j4 libshaderc_combined
     VERBATIM)
 add_custom_target(gtasa_shaderc_build DEPENDS "${SHADERC_ARCHIVE}")
+add_library(gtasa_shaderc STATIC IMPORTED)
+set_target_properties(gtasa_shaderc PROPERTIES IMPORTED_LOCATION "${SHADERC_ARCHIVE}")
+add_dependencies(gtasa_shaderc gtasa_shaderc_build)
 add_subdirectory("${REPO_ROOT}/port/android/game" "${CMAKE_BINARY_DIR}/game")
 
 # libmain.so: SDL_main + every game object. android.app.lib_name is "main".
@@ -84,6 +87,7 @@ add_library(main SHARED main.c ${GTASA_CORE_OBJECTS})
 set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
 
 target_compile_options(main PRIVATE -Wall -Wextra -O2)
+target_include_directories(main PRIVATE "${SHADERC_NDK_DIR}/shaderc/include" "${SHADERC_NDK_DIR}/include")
 
 # c++_static and c++abi first: the NDK's static C++ runtime, linked into libmain.so itself
 # so the APK needs no libc++_shared.so, and the game does not borrow the copies SDL2 may
@@ -95,6 +99,7 @@ target_link_libraries(main
     openal
     gtasa_vorbis
     adrenotools
+    gtasa_shaderc
     OpenSLES
     android
     log
