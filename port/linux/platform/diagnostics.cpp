@@ -794,6 +794,45 @@ void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader 
         std::vector<VkQueueFamilyProperties> families(numFamilies);
         if (numFamilies)
             vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &numFamilies, &families[0]);
+        // Test 16: exercise logical device creation using the custom loader,
+        // without touching the OpenGL window or its context.
+        if (customLoader && properties.apiVersion >= VK_API_VERSION_1_3 &&
+            swapchain && push && dynamicRendering) {
+            PFN_vkCreateDevice createDevice = (PFN_vkCreateDevice)getProc(instance, "vkCreateDevice");
+            PFN_vkGetDeviceProcAddr getDeviceProc =
+                (PFN_vkGetDeviceProcAddr)getProc(instance, "vkGetDeviceProcAddr");
+            for (uint32_t q = 0; createDevice && getDeviceProc && q < numFamilies; ++q) {
+                if (!(families[q].queueFlags & VK_QUEUE_GRAPHICS_BIT) || !families[q].queueCount)
+                    continue;
+                float priority = 1.0f;
+                VkDeviceQueueCreateInfo queueInfo = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+                queueInfo.queueFamilyIndex = q;
+                queueInfo.queueCount = 1;
+                queueInfo.pQueuePriorities = &priority;
+                const char *extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+                                            VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
+                VkPhysicalDeviceVulkan13Features enabled = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+                enabled.dynamicRendering = VK_TRUE;
+                VkDeviceCreateInfo deviceInfo = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+                deviceInfo.pNext = &enabled;
+                deviceInfo.queueCreateInfoCount = 1;
+                deviceInfo.pQueueCreateInfos = &queueInfo;
+                deviceInfo.enabledExtensionCount = 2;
+                deviceInfo.ppEnabledExtensionNames = extensions;
+                VkDevice testDevice = VK_NULL_HANDLE;
+                VkResult status = createDevice(devices[i], &deviceInfo, NULL, &testDevice);
+                fprintf(stderr, "turnip test16: vkCreateDevice = %d (queue %u)\n", (int)status, q);
+                if (status == VK_SUCCESS) {
+                    PFN_vkDestroyDevice destroy =
+                        (PFN_vkDestroyDevice)getDeviceProc(testDevice, "vkDestroyDevice");
+                    fprintf(stderr, "turnip test16: dynamic rendering command %s; push descriptors command %s\n",
+                        getDeviceProc(testDevice, "vkCmdBeginRendering") ? "available" : "missing",
+                        getDeviceProc(testDevice, "vkCmdPushDescriptorSetKHR") ? "available" : "missing");
+                    if (destroy) destroy(testDevice, NULL);
+                }
+                break;
+            }
+        }
         bool graphics = false;
         for (uint32_t f = 0; f < numFamilies; f++)
             graphics = graphics || (families[f].queueFlags & VK_QUEUE_GRAPHICS_BIT);
