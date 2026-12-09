@@ -1746,7 +1746,11 @@ int main(int argc, char **argv)
     RwV2d pos;
     uint32 lastState = ~0u;
     bool trace = getenv("GTASA_PORT_TRACE") != NULL;
+    #if defined(__ANDROID__)
+    bool rateTrace = portRateTrace = true;
+#else
     bool rateTrace = portRateTrace = getenv("GTASA_PORT_RATE") != NULL;
+#endif
     int cmdShow = 1;  // WinMain's (SW_SHOWNORMAL): CreateVideoPlayer takes it and doesn't use it
 
     // the window and GL context only, then out (CI's check of the renderer's start with no game files)
