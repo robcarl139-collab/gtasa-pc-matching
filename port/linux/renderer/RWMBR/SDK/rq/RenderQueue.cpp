@@ -83,8 +83,15 @@ static void TraceRate()
 }
 
 RenderQueue::RenderQueue()
+#if defined(__ANDROID__)
+    // SDL2 restores EGL on its event thread. Keep GL on that same thread
+    // during this experiment, rather than transferring a stale context.
+    : multiThread(false),
+      useMutex(true)
+#else
     : multiThread(true),
       useMutex(true)
+#endif
 {
     commandMutex = OS_MutexCreate("RenderCommand");
     // 512 KB of commands on low-spec devices, else 1 MB
