@@ -130,44 +130,72 @@ target_include_directories(gtasa_game BEFORE PRIVATE ${THIRDPARTY_OUT}/jpeg-6b)
 set(RENDERER_DIR ${PORT_LINUX}/renderer)
 set(RQ_DIR ${RENDERER_DIR}/RWMBR/SDK/rq)
 
-file(GLOB RENDERER_SOURCES
-     ${RENDERER_DIR}/RWMBR/SDK/driver/mbr/*.cpp
-     ${RQ_DIR}/*.cpp
-     ${RQ_DIR}/es2/*.cpp
-     ${RENDERER_DIR}/RWMBR/SDK/gl2toes2/*.cpp
-     ${RENDERER_DIR}/RWMBR/SDK/world/pipe/p2/mbr/*.cpp
-     ${RENDERER_DIR}/RWMBR/SDK/src/pipe/p2/mbr/*.cpp
-     ${RENDERER_DIR}/RWMBR/SDK/plugin/skin2/mbr/*.cpp
-     ${RENDERER_DIR}/RWMBR/SDK/plugin/matfx/mbr/*.cpp
-     ${RENDERER_DIR}/glue/*.cpp)
+file(GLOB RQ_GLES2_SOURCES ${RQ_DIR}/es2/*.cpp)
+  list(REMOVE_ITEM RQ_GLES2_SOURCES ${RQ_DIR}/es2/RQES2ShaderBuilder.cpp)
+  list(APPEND RQ_GLES2_SOURCES ${RENDERER_DIR}/glue/rwmbr_gl.cpp)
+  file(GLOB RQ_VULKAN_SOURCES ${RQ_DIR}/vulkan/*.cpp)
+  file(GLOB RENDERER_SOURCES ${RENDERER_DIR}/RWMBR/SDK/driver/mbr/*.cpp ${RQ_DIR}/*.cpp
+       ${RQ_DIR}/es2/RQES2ShaderBuilder.cpp ${RENDERER_DIR}/RWMBR/SDK/gl2toes2/*.cpp
+       ${RENDERER_DIR}/RWMBR/SDK/world/pipe/p2/mbr/*.cpp ${RENDERER_DIR}/RWMBR/SDK/src/pipe/p2/mbr/*.cpp
+       ${RENDERER_DIR}/RWMBR/SDK/plugin/skin2/mbr/*.cpp ${RENDERER_DIR}/RWMBR/SDK/plugin/matfx/mbr/*.cpp
+       ${RENDERER_DIR}/glue/*.cpp)
+  list(REMOVE_ITEM RENDERER_SOURCES ${RQ_DIR}/RQBackendTable.cpp ${RQ_DIR}/RQBackend.cpp ${RQ_GLES2_SOURCES})
+set(RQ_BACKENDS "gles2|gles2_|GL ES 2 (rq/es2)|0|RQ_GLES2_SOURCES")
+    list(APPEND RQ_BACKENDS "vulkan|vk_|Vulkan (rq/vulkan)|1|RQ_VULKAN_SOURCES")
 
+    add_library(gtasa_rq_dispatch OBJECT ${RQ_DIR}/RQBackend.cpp)
+    target_link_libraries(gtasa_rq_dispatch PRIVATE gtasa_port_flags)
+    target_include_directories(gtasa_rq_dispatch PRIVATE ${RENDERER_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rq)
+    set_source_files_properties(${RQ_DIR}/RQBackend.cpp ${RQ_DIR}/RQBackendTable.cpp ${RQ_GLES2_SOURCES}
+                                ${RQ_VULKAN_SOURCES} PROPERTIES COMPILE_OPTIONS "-std=gnu++11;-w")
+    set(RQ_BACKEND_LIST "")
+    set(RQ_BACKEND_OBJECTS)
+    foreach(backend ${RQ_BACKENDS})
+      string(REPLACE "|" ";" fields "${backend}")
+      list(GET fields 0 name)
+      list(GET fields 1 prefix)
+      list(GET fields 2 description)
+      list(GET fields 3 vulkan_window)
+      list(GET fields 4 sources)
+      string(APPEND RQ_BACKEND_LIST " RQ_BACKEND(\"${name}\", ${prefix})")
+      add_library(gtasa_rq_${name} OBJECT ${${sources}} ${RQ_DIR}/RQBackendTable.cpp)
+      target_link_libraries(gtasa_rq_${name} PRIVATE gtasa_port_flags SDL2::SDL2)
+      if(vulkan_window)
+        target_include_directories(gtasa_rq_${name} PRIVATE ${SHADERC_INCLUDE_DIR})
+      endif()
+      target_include_directories(gtasa_rq_${name} PRIVATE ${RENDERER_DIR} ${REPO_ROOT}/src/Game ${REPO_ROOT}/src/RenderWare)
+      target_compile_definitions(gtasa_rq_${name} PRIVATE "RQ_BACKEND_DESCRIPTION=\"${description}\""
+                                 RQ_BACKEND_VULKAN_WINDOW=${vulkan_window})
+      # the set's objects renamed one by one into rq/<name>/ (tools/prefix-backend.py), under their own file names
+      set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/rq/${name})
+      set(outs)
+      foreach(source ${${sources}} ${RQ_DIR}/RQBackendTable.cpp)
+        get_filename_component(source_name ${source} NAME)
+        list(APPEND outs ${out_dir}/${source_name}${CMAKE_CXX_OUTPUT_EXTENSION})
+      endforeach()
+      add_custom_command(OUTPUT ${outs}
+        COMMAND ${Python3_EXECUTABLE} ${PORT_LINUX}/tools/prefix-backend.py --prefix ${prefix}
+                --out-dir ${out_dir} --nm ${CMAKE_NM}
+                --objcopy ${CMAKE_OBJCOPY} --dispatchers $<TARGET_OBJECTS:gtasa_rq_dispatch>
+                $<TARGET_OBJECTS:gtasa_rq_${name}>
+        DEPENDS gtasa_rq_${name} gtasa_rq_dispatch $<TARGET_OBJECTS:gtasa_rq_${name}>
+                $<TARGET_OBJECTS:gtasa_rq_dispatch> ${PORT_LINUX}/tools/prefix-backend.py
+        COMMAND_EXPAND_LISTS VERBATIM)
+      list(APPEND RQ_BACKEND_OBJECTS ${outs})
+    endforeach()
+set_source_files_properties(${RQ_BACKEND_OBJECTS} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rq)
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/rq/rq_backends.h
-     "// written by port/android/game/CMakeLists.txt\n#define GTASA_RQ_BACKENDS RQ_BACKEND(\"gles2\", )\n")
-
-file(GLOB RQ_VULKAN_SOURCES ${RQ_DIR}/vulkan/*.cpp)
-add_library(gtasa_vulkan_compilecheck OBJECT ${RQ_VULKAN_SOURCES} ${RQ_DIR}/RQBackendTable.cpp)
-target_link_libraries(gtasa_vulkan_compilecheck PRIVATE gtasa_port_flags SDL2::SDL2)
-target_include_directories(gtasa_vulkan_compilecheck PRIVATE
-    ${RENDERER_DIR} ${REPO_ROOT}/src/Game ${REPO_ROOT}/src/RenderWare ${SHADERC_INCLUDE_DIR})
-target_compile_definitions(gtasa_vulkan_compilecheck PRIVATE
-    "RQ_BACKEND_DESCRIPTION=\"Vulkan (rq/vulkan)\"" RQ_BACKEND_VULKAN_WINDOW=1)
-set_source_files_properties(${RQ_VULKAN_SOURCES} PROPERTIES COMPILE_OPTIONS "-std=gnu++11;-w")
-set_property(SOURCE ${RQ_DIR}/RQBackendTable.cpp APPEND PROPERTY COMPILE_OPTIONS "-std=gnu++11")
-
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/rq/rq_backends.h "#define GTASA_RQ_BACKENDS${RQ_BACKEND_LIST}\n")
 add_library(gtasa_renderer OBJECT ${RENDERER_SOURCES})
 target_link_libraries(gtasa_renderer PRIVATE gtasa_port_flags SDL2::SDL2)
-target_include_directories(gtasa_renderer PRIVATE
-    ${RENDERER_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rq ${REPO_ROOT}/src/Game ${REPO_ROOT}/src/RenderWare)
-target_compile_definitions(gtasa_renderer PRIVATE
-    RQ_SINGLE_BACKEND "RQ_BACKEND_DESCRIPTION=\"GL ES 2 (rq/es2)\"" RQ_BACKEND_VULKAN_WINDOW=0)
+target_include_directories(gtasa_renderer PRIVATE ${RENDERER_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rq ${REPO_ROOT}/src/Game ${REPO_ROOT}/src/RenderWare)
 set_source_files_properties(${RENDERER_SOURCES} PROPERTIES COMPILE_OPTIONS "-std=gnu++11;-w")
-set_property(SOURCE ${RENDERER_DIR}/RWMBR/SDK/gl2toes2/ImplShaderCache.cpp
-             APPEND PROPERTY COMPILE_OPTIONS ${GAME_CXX_OPTIONS})
+set_property(SOURCE ${RENDERER_DIR}/RWMBR/SDK/gl2toes2/ImplShaderCache.cpp APPEND PROPERTY COMPILE_OPTIONS ${GAME_CXX_OPTIONS})
 
 # ---- the platform layer --------------------------------------------------
 
 set(WINDOW_SOURCE ${PORT_LINUX}/platform/window_sdl2.cpp
+                  ${PORT_LINUX}/platform/render_check_vulkan.cpp
                   ${PORT_LINUX}/platform/select_dialog_sdl2.cpp)
 set(RENDER_SOURCE ${PORT_LINUX}/stubs/render_null.cpp
                   ${PORT_LINUX}/renderer/pipes/CustomBuildingDNPipeline.cpp
@@ -201,13 +229,18 @@ target_include_directories(gtasa_platform PRIVATE ${REPO_ROOT}/src/Game ${REPO_R
 foreach(source ${PLATFORM_GAME_SOURCES})
     set_property(SOURCE ${source} APPEND PROPERTY COMPILE_OPTIONS ${GAME_CXX_OPTIONS})
 endforeach()
+set_property(SOURCE ${PORT_LINUX}/platform/window_sdl2.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_PORT_VULKAN)
+set_property(SOURCE ${PORT_LINUX}/platform/render_check_vulkan.cpp APPEND PROPERTY COMPILE_OPTIONS "-std=gnu++11")
 set_property(SOURCE ${PORT_LINUX}/platform/diagnostics.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_PORT_SDL2)
 set_property(SOURCE ${PORT_LINUX}/stubs/render_null.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_PORT_GLES2)
 
+add_custom_target(gtasa_rq_prefixed DEPENDS ${RQ_BACKEND_OBJECTS})
 set(GTASA_CORE_OBJECTS
     $<TARGET_OBJECTS:gtasa_game>
     $<TARGET_OBJECTS:gtasa_renderware>
     $<TARGET_OBJECTS:gtasa_thirdparty>
     $<TARGET_OBJECTS:gtasa_renderer>
+    $<TARGET_OBJECTS:gtasa_rq_dispatch>
+    ${RQ_BACKEND_OBJECTS}
     $<TARGET_OBJECTS:gtasa_platform>
     PARENT_SCOPE)
