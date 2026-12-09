@@ -1038,6 +1038,14 @@ bool PortWindowPollEvent(PortEvent *event)
     while (SDL_PollEvent(&sdl)) {
         memset(event, 0, sizeof(*event));
         switch (sdl.type) {
+#if defined(__ANDROID__)
+        case SDL_APP_WILLENTERBACKGROUND:
+        case SDL_APP_DIDENTERBACKGROUND:
+        case SDL_APP_WILLENTERFOREGROUND:
+        case SDL_APP_DIDENTERFOREGROUND:
+            fprintf(stderr, "android lifecycle: SDL event %u\n", (unsigned)sdl.type);
+            break;
+#endif
         case SDL_QUIT:
             event->type = PORT_EVENT_QUIT;
             return true;
