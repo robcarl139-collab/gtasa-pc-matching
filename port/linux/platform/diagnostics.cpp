@@ -18,6 +18,9 @@
 #include <dlfcn.h>
 #if defined(__ANDROID__)
 #include <adrenotools/driver.h>
+#include <android/native_window.h>
+#define VK_USE_PLATFORM_ANDROID_KHR
+#include <SDL_syswm.h>
 #endif
 #include <stdarg.h>
 #include <stdint.h>
@@ -727,6 +730,13 @@ void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader 
     application.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     info.pApplicationInfo = &application;
+#if defined(__ANDROID__)
+    const char *surfaceExtensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    if (customLoader) {
+        info.enabledExtensionCount = 2;
+        info.ppEnabledExtensionNames = surfaceExtensions;
+    }
+#endif
     VkInstance instance = NULL;
     VkResult result = createInstance ? createInstance(&info, NULL, &instance) : VK_ERROR_INITIALIZATION_FAILED;
     if (result != VK_SUCCESS) {
@@ -757,6 +767,30 @@ void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader 
         printf("  no device\n");
         verdicts.push_back("Vulkan: the loader lists no device");
     }
+#if defined(__ANDROID__)
+    VkSurfaceKHR testSurface = 0;
+    PFN_vkDestroySurfaceKHR destroySurface = NULL;
+    PFN_vkGetPhysicalDeviceSurfaceSupportKHR surfaceSupport = NULL;
+    if (customLoader) {
+        SDL_Window *activeWindow = SDL_GL_GetCurrentWindow();
+        // The render worker may own EGL; the Android window remains SDL's first window.
+        if (!activeWindow) activeWindow = SDL_GetWindowFromID(1);
+        SDL_SysWMinfo wm;
+        SDL_VERSION(&wm.version);
+        PFN_vkCreateAndroidSurfaceKHR createSurface =
+            (PFN_vkCreateAndroidSurfaceKHR)getProc(instance, "vkCreateAndroidSurfaceKHR");
+        destroySurface = (PFN_vkDestroySurfaceKHR)getProc(instance, "vkDestroySurfaceKHR");
+        surfaceSupport = (PFN_vkGetPhysicalDeviceSurfaceSupportKHR)getProc(instance, "vkGetPhysicalDeviceSurfaceSupportKHR");
+        if (activeWindow && SDL_GetWindowWMInfo(activeWindow, &wm) &&
+            wm.subsystem == SDL_SYSWM_ANDROID && wm.info.android.window && createSurface && destroySurface) {
+            VkAndroidSurfaceCreateInfoKHR si = {VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
+            si.window = wm.info.android.window;
+            VkResult sr = createSurface(instance, &si, NULL, &testSurface);
+            fprintf(stderr, "turnip test17: vkCreateAndroidSurfaceKHR = %d\n", (int)sr);
+            if (sr != VK_SUCCESS) testSurface = 0;
+        } else fprintf(stderr, "turnip test17: native window unavailable\n");
+    }
+#endif
     std::string usable;
     for (uint32_t i = 0; i < count; i++) {
         VkPhysicalDeviceProperties properties;
@@ -794,6 +828,22 @@ void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader 
         std::vector<VkQueueFamilyProperties> families(numFamilies);
         if (numFamilies)
             vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &numFamilies, &families[0]);
+#if defined(__ANDROID__)
+        if (testSurface && surfaceSupport) {
+            for (uint32_t q = 0; q < numFamilies; ++q) {
+                VkBool32 present = VK_FALSE;
+                VkResult sr = surfaceSupport(devices[i], q, testSurface, &present);
+                fprintf(stderr, "turnip test17: queue %u present support = %u (result %d)\n", q, (unsigned)present, (int)sr);
+            }
+            PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR capsFn =
+                (PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)getProc(instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+            if (capsFn) {
+                VkSurfaceCapabilitiesKHR caps;
+                VkResult sr = capsFn(devices[i], testSurface, &caps);
+                fprintf(stderr, "turnip test17: surface capabilities = %d\n", (int)sr);
+            }
+        }
+#endif
         // Test 16: exercise logical device creation using the custom loader,
         // without touching the OpenGL window or its context.
         if (customLoader && properties.apiVersion >= VK_API_VERSION_1_3 &&
@@ -855,6 +905,9 @@ void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader 
     }
     if (count)
         verdicts.push_back(usable.empty() ? "Vulkan: no device has what the renderer needs" : "Vulkan: " + usable);
+#if defined(__ANDROID__)
+    if (testSurface && destroySurface) destroySurface(instance, testSurface, NULL);
+#endif
     vkDestroyInstance(instance, NULL);
 }
 #endif
