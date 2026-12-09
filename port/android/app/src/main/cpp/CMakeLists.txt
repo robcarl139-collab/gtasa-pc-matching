@@ -59,6 +59,9 @@ add_subdirectory("${SDL2_DIR}" "${CMAKE_BINARY_DIR}/SDL2" EXCLUDE_FROM_ALL)
 
 # The game: src/, the Linux port's platform layer, RWMBR's GL ES 2 renderer.
 # It defines GTASA_CORE_OBJECTS (object libraries) in this scope.
+include(FetchContent)
+FetchContent_Declare(adrenotools_src GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git GIT_TAG 8fae8ce254dfc1344527e05301e43f37dea2df80 GIT_SUBMODULES_RECURSE TRUE)
+FetchContent_MakeAvailable(adrenotools_src)
 add_subdirectory("${REPO_ROOT}/port/android/game" "${CMAKE_BINARY_DIR}/game")
 
 # libmain.so: SDL_main + every game object. android.app.lib_name is "main".
@@ -76,6 +79,7 @@ target_link_libraries(main
     SDL2::SDL2
     openal
     gtasa_vorbis
+    adrenotools
     OpenSLES
     android
     log
@@ -83,3 +87,5 @@ target_link_libraries(main
     GLESv2
     m
     dl)
+
+add_dependencies(main main_hook hook_impl file_redirect_hook gsl_alloc_hook)
