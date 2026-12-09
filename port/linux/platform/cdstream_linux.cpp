@@ -162,8 +162,12 @@ int CdStreamOpen(const char *pFilename, bool)
 
 int CdStreamRead(int cid, void *pBuffer, unsigned int posn, unsigned int size)
 {
-    lastPosnRead = posn + size;
     int image = posn >> CDSTREAM_IMAGE_SHIFT;
+    if (cid < 0 || cid >= numChannels || image >= MAX_CDIMAGES || !readerRunning)
+        return 0;
+    if (!size)
+        return 1;
+    lastPosnRead = posn + size;
     pthread_mutex_lock(&lock);
     Channel &channel = channels[cid];
     if (channel.size || channel.loading) {
