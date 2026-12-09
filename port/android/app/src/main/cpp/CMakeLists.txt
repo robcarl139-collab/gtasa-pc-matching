@@ -80,13 +80,6 @@ add_custom_target(gtasa_shaderc_build DEPENDS "${SHADERC_ARCHIVE}")
 add_library(gtasa_shaderc STATIC IMPORTED)
 set_target_properties(gtasa_shaderc PROPERTIES IMPORTED_LOCATION "${SHADERC_ARCHIVE}")
 add_dependencies(gtasa_shaderc gtasa_shaderc_build)
-add_subdirectory("${REPO_ROOT}/port/android/game" "${CMAKE_BINARY_DIR}/game")
-
-# libmain.so: SDL_main + every game object. android.app.lib_name is "main".
-add_library(main SHARED main.c ${GTASA_CORE_OBJECTS})
-set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
-
-target_compile_options(main PRIVATE -Wall -Wextra -O2)
 # NDK releases place Shaderc headers under different source directories.
 file(GLOB_RECURSE SHADERC_HEADERS LIST_DIRECTORIES false "${SHADERC_NDK_DIR}/*shaderc.h")
 set(SHADERC_INCLUDE_DIR "")
@@ -101,6 +94,13 @@ if(NOT SHADERC_INCLUDE_DIR)
     message(FATAL_ERROR "Cannot locate shaderc/shaderc.h in ${SHADERC_NDK_DIR}")
 endif()
 message(STATUS "Shaderc headers: ${SHADERC_INCLUDE_DIR}")
+add_subdirectory("${REPO_ROOT}/port/android/game" "${CMAKE_BINARY_DIR}/game")
+
+# libmain.so: SDL_main + every game object. android.app.lib_name is "main".
+add_library(main SHARED main.c ${GTASA_CORE_OBJECTS})
+set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
+
+target_compile_options(main PRIVATE -Wall -Wextra -O2)
 target_include_directories(main PRIVATE "${SHADERC_INCLUDE_DIR}")
 
 # c++_static and c++abi first: the NDK's static C++ runtime, linked into libmain.so itself
@@ -122,4 +122,4 @@ target_link_libraries(main
     m
     dl)
 
-add_dependencies(main gtasa_shaderc_build main_hook hook_impl file_redirect_hook gsl_alloc_hook)
+add_dependencies(main gtasa_vulkan_compilecheck gtasa_shaderc_build main_hook hook_impl file_redirect_hook gsl_alloc_hook)
