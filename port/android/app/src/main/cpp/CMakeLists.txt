@@ -87,7 +87,21 @@ add_library(main SHARED main.c ${GTASA_CORE_OBJECTS})
 set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
 
 target_compile_options(main PRIVATE -Wall -Wextra -O2)
-target_include_directories(main PRIVATE "${SHADERC_NDK_DIR}/shaderc/include" "${SHADERC_NDK_DIR}/include")
+# NDK releases place Shaderc headers under different source directories.
+file(GLOB_RECURSE SHADERC_HEADERS LIST_DIRECTORIES false "${SHADERC_NDK_DIR}/*shaderc.h")
+set(SHADERC_INCLUDE_DIR "")
+foreach(header IN LISTS SHADERC_HEADERS)
+    if(header MATCHES "/shaderc/shaderc\\.h$")
+        get_filename_component(header_dir "${header}" DIRECTORY)
+        get_filename_component(SHADERC_INCLUDE_DIR "${header_dir}" DIRECTORY)
+        break()
+    endif()
+endforeach()
+if(NOT SHADERC_INCLUDE_DIR)
+    message(FATAL_ERROR "Cannot locate shaderc/shaderc.h in ${SHADERC_NDK_DIR}")
+endif()
+message(STATUS "Shaderc headers: ${SHADERC_INCLUDE_DIR}")
+target_include_directories(main PRIVATE "${SHADERC_INCLUDE_DIR}")
 
 # c++_static and c++abi first: the NDK's static C++ runtime, linked into libmain.so itself
 # so the APK needs no libc++_shared.so, and the game does not borrow the copies SDL2 may
