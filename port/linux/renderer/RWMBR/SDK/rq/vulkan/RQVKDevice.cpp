@@ -77,6 +77,10 @@ std::vector<VkImage> swapImages;
 std::vector<VkImageView> swapViews;
 std::vector<VkSemaphore> presentSemaphores;
 bool swapStale;
+#if defined(__ANDROID__)
+static int swapWindowWidth, swapWindowHeight;
+static bool androidIdentityRotation;
+#endif
 bool swapVsync;
 VkCommandPool commandPool;
 Frame frames[FRAMES];
@@ -411,6 +415,11 @@ bool MakeSwapchain()
         vkDestroySwapchainKHR(device, swapchain, NULL);
     swapchain = newSwapchain;
     swapExtent = extent;
+#if defined(__ANDROID__)
+    swapWindowWidth = width;
+    swapWindowHeight = height;
+    androidIdentityRotation = info.preTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR && caps.currentTransform != info.preTransform;
+#endif
     DestroySwapchainViews();
     vkGetSwapchainImagesKHR(device, swapchain, &count, NULL);
     swapImages.resize(count);
@@ -657,7 +666,12 @@ void Present()
     }
     int windowWidth, windowHeight;
     PortWindowGetDrawableSize(&windowWidth, &windowHeight);
-    if (swapStale || (unsigned)windowWidth != swapExtent.width || (unsigned)windowHeight != swapExtent.height)
+#if defined(__ANDROID__)
+    const bool resized = windowWidth != swapWindowWidth || windowHeight != swapWindowHeight;
+#else
+    const bool resized = (unsigned)windowWidth != swapExtent.width || (unsigned)windowHeight != swapExtent.height;
+#endif
+    if (swapStale || resized)
     {
         // what's recorded goes first: the swapchain's made after the device is idle
         SubmitAndWait();
@@ -671,7 +685,12 @@ void Present()
                                   : VK_ERROR_OUT_OF_DATE_KHR;
     PortWaitNote(NULL);
     bool present = acquired == VK_SUCCESS || acquired == VK_SUBOPTIMAL_KHR;
-    if (acquired == VK_SUBOPTIMAL_KHR || acquired == VK_ERROR_OUT_OF_DATE_KHR)
+    if (acquired == VK_ERROR_OUT_OF_DATE_KHR ||
+        (acquired == VK_SUBOPTIMAL_KHR
+#if defined(__ANDROID__)
+         && !androidIdentityRotation
+#endif
+        ))
         swapStale = true;
 
     VkCommandBuffer cmd = Cmd();
@@ -808,9 +827,14 @@ void Present()
         PortWaitNote("the present (vkQueuePresentKHR)");
         VkResult presented = vkQueuePresentKHR(queue, &info);
         PortWaitNote(NULL);
-        if (presented == VK_SUBOPTIMAL_KHR || presented == VK_ERROR_OUT_OF_DATE_KHR)
+        if (presented == VK_ERROR_OUT_OF_DATE_KHR ||
+            (presented == VK_SUBOPTIMAL_KHR
+#if defined(__ANDROID__)
+             && !androidIdentityRotation
+#endif
+            ))
             swapStale = true;
-        else
+        else if (presented != VK_SUBOPTIMAL_KHR)
             Check(presented, "vkQueuePresentKHR");
     }
     if (shotBuffer.buffer)
