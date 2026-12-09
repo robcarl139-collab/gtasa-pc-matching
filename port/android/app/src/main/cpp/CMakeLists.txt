@@ -119,7 +119,8 @@ target_link_libraries(main
     log
     EGL
     GLESv2
+    vulkan
     m
     dl)
 
-add_dependencies(main gtasa_vulkan_compilecheck gtasa_shaderc_build main_hook hook_impl file_redirect_hook gsl_alloc_hook)
+add_dependencies(main gtasa_rq_prefixed gtasa_shaderc_build main_hook hook_impl file_redirect_hook gsl_alloc_hook)
