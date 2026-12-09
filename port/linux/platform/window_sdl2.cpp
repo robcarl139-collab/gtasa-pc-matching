@@ -22,6 +22,7 @@
 #include <SDL_metal.h>
 #endif
 #include <pthread.h>
+#include <time.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1345,9 +1346,38 @@ void PortWindowSwap(bool vsync)
         }
         return;
     }
+#if defined(__ANDROID__)
+    static unsigned long long sampleStart = 0, swapTotal = 0;
+    static unsigned swapCount = 0;
+    static unsigned long long cpuStart = 0;
+    struct timespec cpu;
+    unsigned long long begin = PortNanoseconds();
+    if (!sampleStart) {
+        sampleStart = begin;
+        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu) == 0)
+            cpuStart = (unsigned long long)cpu.tv_sec * 1000000000ull + cpu.tv_nsec;
+    }
+#endif
     PortWaitNote("the swap (SDL_GL_SwapWindow)");
     SDL_GL_SwapWindow(window);
     PortWaitNote(NULL);
+#if defined(__ANDROID__)
+    unsigned long long end = PortNanoseconds();
+    swapTotal += end - begin;
+    ++swapCount;
+    if (end - sampleStart >= 1000000000ull) {
+        unsigned long long cpuNow = 0;
+        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu) == 0)
+            cpuNow = (unsigned long long)cpu.tv_sec * 1000000000ull + cpu.tv_nsec;
+        fprintf(stderr, "present: %.1f swaps/s, %.2f ms/swap, thread CPU %.1f%% (includes game and GL submission)\n",
+                swapCount * 1e9 / (end - sampleStart), swapTotal / (1e6 * swapCount),
+                cpuNow >= cpuStart ? 100.0 * (cpuNow - cpuStart) / (end - sampleStart) : 0.0);
+        sampleStart = end;
+        cpuStart = cpuNow;
+        swapTotal = 0;
+        swapCount = 0;
+    }
+#endif
 }
 
 bool PortWindowCreateGLContext()
