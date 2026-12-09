@@ -37,6 +37,7 @@
 #define GAME_DIR "/storage/emulated/0/GTA-SA"
 
 extern int gtasa_main(int argc, char **argv);
+extern int PortTurnipStandaloneProbe(void);
 
 /* The touch overlay's virtual game controller (platform/window_sdl2.cpp). The pad is
  * attached when the window starts; these two calls move its sticks and press its
@@ -287,7 +288,12 @@ int main(int argc, char **argv)
     /* the game reads argc/argv for --data and friends; the folders are set above */
     args[0] = (char *)"gta_sa";
     args[1] = NULL;
-    result = gtasa_main(1, args);
+    char marker[1200];
+    snprintf(marker, sizeof(marker), "%s/turnip/probe_once", user);
+    if (unlink(marker) == 0)
+        result = PortTurnipStandaloneProbe();
+    else
+        result = gtasa_main(1, args);
 
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "gtasa_main returned %d", result);
     return result;
