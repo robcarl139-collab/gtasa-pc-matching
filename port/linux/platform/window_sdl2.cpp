@@ -36,6 +36,7 @@
 
 #if defined(__ANDROID__)
 extern void PortRendererClose();
+extern bool PortRendererResumeWorker();
 #endif
 
 namespace {
@@ -1072,6 +1073,15 @@ bool PortWindowPollEvent(PortEvent *event)
         case SDL_APP_WILLENTERFOREGROUND:
         case SDL_APP_DIDENTERFOREGROUND:
             fprintf(stderr, "android lifecycle: SDL event %u\n", (unsigned)sdl.type);
+            // PollEvent returns after SDL's EGL restoration, unlike the event watch.
+            if (sdl.type == SDL_APP_DIDENTERFOREGROUND) {
+                if (context && SDL_GL_GetCurrentContext() == context) {
+                    if (PortRendererResumeWorker())
+                        fprintf(stderr, "android lifecycle: render worker restarted\n");
+                } else {
+                    fprintf(stderr, "android lifecycle: EGL context mismatch; worker not restarted\n");
+                }
+            }
             break;
 #endif
         case SDL_QUIT:
