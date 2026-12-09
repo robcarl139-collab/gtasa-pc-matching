@@ -272,6 +272,8 @@ int main(int argc, char **argv)
         }
     }
 
+    /* Android launcher already selects renderer and resolution. */
+    setenv("GTASA_PORT_SELECT", "skip", 1);
     setenv("GTASA_DATA", dir, 1);
     setenv("GTASA_USER_DIR", user, 1);
 
