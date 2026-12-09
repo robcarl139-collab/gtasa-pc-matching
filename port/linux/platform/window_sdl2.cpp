@@ -16,6 +16,11 @@
 
 #include <SDL.h>
 #if defined(GTASA_PORT_VULKAN)
+#if defined(__ANDROID__)
+#define VK_USE_PLATFORM_ANDROID_KHR
+#include <vulkan/vulkan.h>
+#include <SDL_syswm.h>
+#endif
 #include <SDL_vulkan.h>
 #endif
 #if defined(__APPLE__)
@@ -1477,15 +1482,34 @@ void PortWindowGetDrawableSize(int *width, int *height)
 #if defined(GTASA_PORT_VULKAN)
 bool PortWindowVulkanInstanceExtensions(unsigned *count, const char **names)
 {
+#if defined(__ANDROID__)
+    if (!window || !count) return false;
+    if (!names) { *count = 2; return true; }
+    if (*count < 2) return false;
+    names[0] = VK_KHR_SURFACE_EXTENSION_NAME;
+    names[1] = VK_KHR_ANDROID_SURFACE_EXTENSION_NAME;
+    *count = 2;
+    return true;
+#else
     return window && SDL_Vulkan_GetInstanceExtensions(window, count, names);
+#endif
 }
 
 bool PortWindowCreateVulkanSurface(void *instance, void *surface)
 {
+#if defined(__ANDROID__)
+    extern bool PortTurnipCreateSurface(void *, void *, void *);
+    SDL_SysWMinfo wm;
+    SDL_VERSION(&wm.version);
+    if (window && SDL_GetWindowWMInfo(window, &wm) && wm.subsystem == SDL_SYSWM_ANDROID)
+        return PortTurnipCreateSurface(instance, surface, wm.info.android.window);
+    return false;
+#else
     if (window && SDL_Vulkan_CreateSurface(window, (VkInstance)instance, (VkSurfaceKHR *)surface))
         return true;
     fprintf(stderr, "SDL_Vulkan_CreateSurface: %s\n", SDL_GetError());
     return false;
+#endif
 }
 
 const char *PortWindowVulkanDeviceExtension() { return NULL; }
