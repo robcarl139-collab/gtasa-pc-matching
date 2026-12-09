@@ -28,6 +28,7 @@
 #include "Peds/PlayerPed.h"
 #include "Vehicles/Vehicle.h"
 
+#include <atomic>
 #include <stdio.h>
 #include <string.h>
 
@@ -122,7 +123,7 @@ struct MissionState
 MissionState s_state;
 
 // written by GameActivity's UI thread, read and cleared by the game thread
-volatile int s_request;
+std::atomic<int> s_request{0};
 
 void SendPrompt(int value)
 {
@@ -297,6 +298,10 @@ void MissionEnded()
         if (!s_state.skipActive)
             fprintf(stderr, "mission: %d passed\n", s_state.index);
     }
+    else if (s_state.index == 1 || s_state.index == 2)
+    {
+        fprintf(stderr, "mission: %d ambiguous intro termination; retry prompt suppressed\n", s_state.index);
+    }
     else if (s_state.index >= 0 && s_state.index < NUM_MULTI_SCRIPTS)
     {
         int failures = ++s_state.failures[s_state.index];
@@ -317,12 +322,11 @@ void MissionEnded()
 // field of s_state.
 void HandleRequests()
 {
-    int request = s_request;
+    int request = s_request.exchange(0);
 
     if (!request)
         return;
 
-    s_request = 0;
 
     if (request & MISSION_REQUEST_DISMISS)
     {
@@ -476,17 +480,17 @@ extern "C" int PortMissionSkipKeyPressed(int key, int isMissionScript)
 // GameActivity's "Retry" button.
 extern "C" void PortMissionRetry(void)
 {
-    s_request |= MISSION_REQUEST_RETRY;
+    s_request.fetch_or(MISSION_REQUEST_RETRY);
 }
 
 // GameActivity's "Skip mission" button: retry, then let the mission pass itself.
 extern "C" void PortMissionSkip(void)
 {
-    s_request |= MISSION_REQUEST_SKIP;
+    s_request.fetch_or(MISSION_REQUEST_SKIP);
 }
 
 // GameActivity's dialog was closed without a choice ("Not now").
 extern "C" void PortMissionDismissPrompt(void)
 {
-    s_request |= MISSION_REQUEST_DISMISS;
+    s_request.fetch_or(MISSION_REQUEST_DISMISS);
 }
