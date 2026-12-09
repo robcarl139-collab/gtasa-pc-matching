@@ -16,6 +16,11 @@
 #endif
 
 #include "RQVK.h"
+#if defined(__ANDROID__)
+#include <adrenotools/driver.h>
+#include <dlfcn.h>
+#include <unistd.h>
+#endif
 #include "../../../../../platform/platform.h"
 #include "../../../../OSWrapper/OS_BASE/OS/OSSystem.h"
 #include "../../../../glue/renderer_glue.h"
@@ -1396,6 +1401,30 @@ bool Open()
     statsEnabled = getenv("GTASA_PORT_VULKAN_STATS") != NULL;
     opening = true;
     openFailure[0] = 0;
+#if defined(__ANDROID__)
+    const char *user = getenv("GTASA_USER_DIR");
+    Dl_info module;
+    if (!user || !dladdr((void *)&Open, &module) || !module.dli_fname)
+        return Fail("Turnip: cannot locate application paths");
+    std::string hooks(module.dli_fname);
+    size_t slash = hooks.find_last_of('/');
+    if (slash == std::string::npos) return Fail("Turnip: invalid library directory");
+    hooks.resize(slash + 1);
+    std::string dir = std::string(user) + "/turnip/";
+    if (access((dir + "libvulkan_freedreno.so").c_str(), R_OK) != 0)
+        return Fail("Turnip: private driver missing");
+    static void *customLoader = NULL;
+    if (!customLoader)
+        customLoader = adrenotools_open_libvulkan(RTLD_NOW | RTLD_LOCAL,
+            ADRENOTOOLS_DRIVER_CUSTOM, NULL, hooks.c_str(), dir.c_str(),
+            "libvulkan_freedreno.so", NULL, NULL);
+    if (!customLoader) return Fail("Turnip: custom loader failed");
+    PFN_vkGetInstanceProcAddr customProc =
+        (PFN_vkGetInstanceProcAddr)dlsym(customLoader, "vkGetInstanceProcAddr");
+    if (!customProc) return Fail("Turnip: vkGetInstanceProcAddr missing");
+    volkInitializeCustom(customProc);
+    fprintf(stderr, "renderer: Turnip custom Vulkan dispatch initialized\n");
+#endif
     uint32_t loaderVersion = VK_API_VERSION_1_0;
     vkEnumerateInstanceVersion(&loaderVersion);
     if (loaderVersion < VK_API_VERSION_1_3)
@@ -1431,6 +1460,9 @@ bool Open()
         }
         return Fail("vkCreateInstance failed (%s, %d)", ResultName(result), (int)result);
     }
+#if defined(__ANDROID__)
+    volkLoadInstance(instance);
+#endif
     if (!PortWindowCreateVulkanSurface(instance, &surface))
     {
         surface = VK_NULL_HANDLE;
@@ -1551,6 +1583,9 @@ bool Open()
         return Fail("the Vulkan device (%s) doesn't open with dynamic rendering and push descriptors (%s, %d)",
                     properties.deviceName, ResultName(result), (int)result);
     }
+#if defined(__ANDROID__)
+    volkLoadDevice(device);
+#endif
     vkGetDeviceQueue(device, queueFamily, 0, &queue);
     MemoryInit();
     CacheInit();
