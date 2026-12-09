@@ -977,6 +977,22 @@ void PortDiagnosticsPrintLine()
     if (!vulkan)
         line += "; Vulkan " + LoaderVersion() + ", not used";
     fprintf(stderr, "%s\n", line.c_str());
+#if defined(__ANDROID__)
+    static bool probed = false;
+    if (!probed) {
+        probed = true;
+        fprintf(stderr, "vulkan probe: Test 14 begin (OpenGL renderer unchanged)\n");
+#if defined(DIAGNOSE_VULKAN_DEVICES)
+        std::vector<std::string> verdicts;
+        ReportVulkanDevices(verdicts);
+        for (size_t i = 0; i < verdicts.size(); ++i)
+            fprintf(stderr, "vulkan probe: %s\n", verdicts[i].c_str());
+#else
+        fprintf(stderr, "vulkan probe: Vulkan headers unavailable\n");
+#endif
+        fprintf(stderr, "vulkan probe: end\n");
+    }
+#endif
 }
 
 int PortDiagnose()
