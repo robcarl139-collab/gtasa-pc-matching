@@ -254,12 +254,13 @@ public class GateActivity extends Activity {
         rendererSpinner = new Spinner(this);
         ArrayAdapter<String> rendererAdapter = new ArrayAdapter<String>(this,
                 android.R.layout.simple_spinner_item,
-                new String[]{"OpenGL ES 2 (system driver)"});
+                new String[]{"OpenGL ES 2 (system driver)", "Vulkan 1.3 (Mesa Turnip, experimental)"});
         rendererAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         rendererSpinner.setAdapter(rendererAdapter);
+        rendererSpinner.setSelection("vulkan".equals(prefs.getString(LauncherSettings.KEY_RENDERER, "gles2")) ? 1 : 0);
         addRow(root, "Driver", rendererSpinner, true);
         TextView rendererNote = text(
-                "This build carries the GL ES 2 renderer. Vulkan is not compiled in.",
+                "Vulkan is experimental and requires the private Turnip driver. If startup fails, select OpenGL again.",
                 12, 0xFF7D878D, false);
         rendererNote.setPadding(0, dp(2), 0, dp(4));
         root.addView(rendererNote);
@@ -554,13 +555,17 @@ public class GateActivity extends Activity {
                 .putString(LauncherSettings.KEY_DIR, dirField.getText().toString().trim())
                 .putString(LauncherSettings.KEY_RESOLUTION, size[0] + "x" + size[1])
                 .putBoolean(LauncherSettings.KEY_FULLSCREEN, fullscreenSwitch.isChecked())
-                .putString(LauncherSettings.KEY_RENDERER, LauncherSettings.RENDERER)
+                .putString(LauncherSettings.KEY_RENDERER, selectedRenderer())
                 .putBoolean(LauncherSettings.KEY_CONTROLS, controlsSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_AUDIO, soundSwitch.isChecked())
                 .putInt(LauncherSettings.KEY_CONTROL_SCALE, scaleRow.get())
                 .putInt(LauncherSettings.KEY_CONTROL_OPACITY, opacityRow.get())
                 .putInt(LauncherSettings.KEY_LOOK_SENSITIVITY, lookRow.get())
                 .apply();
+    }
+
+    private String selectedRenderer() {
+        return rendererSpinner != null && rendererSpinner.getSelectedItemPosition() == 1 ? "vulkan" : "gles2";
     }
 
     private int[] selectedResolution() {
@@ -577,7 +582,7 @@ public class GateActivity extends Activity {
         out.append("datadir=").append(dir.getAbsolutePath()).append('\n');
         out.append("resolution=").append(size[0]).append('x').append(size[1]).append('\n');
         out.append("fullscreen=").append(fullscreenSwitch.isChecked() ? 1 : 0).append('\n');
-        out.append("renderer=").append(LauncherSettings.RENDERER).append('\n');
+        out.append("renderer=").append(selectedRenderer()).append('\n');
         out.append("audio=").append(soundSwitch.isChecked() ? "on" : "off").append('\n');
         try {
             FileWriter writer = new FileWriter(new File(getFilesDir(), "launcher.conf"));
