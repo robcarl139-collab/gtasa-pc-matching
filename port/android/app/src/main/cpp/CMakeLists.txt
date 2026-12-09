@@ -62,6 +62,21 @@ add_subdirectory("${SDL2_DIR}" "${CMAKE_BINARY_DIR}/SDL2" EXCLUDE_FROM_ALL)
 include(FetchContent)
 FetchContent_Declare(adrenotools_src GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git GIT_TAG 8fae8ce254dfc1344527e05301e43f37dea2df80 GIT_SUBMODULES_RECURSE TRUE)
 FetchContent_MakeAvailable(adrenotools_src)
+# Use the NDK's shaderc sources, building an ARM64 static library for runtime GLSL compilation.
+set(SHADERC_NDK_DIR "${ANDROID_NDK}/sources/third_party/shaderc")
+if(NOT EXISTS "${SHADERC_NDK_DIR}/Android.mk")
+    message(FATAL_ERROR "NDK shaderc sources missing: ${SHADERC_NDK_DIR}")
+endif()
+set(SHADERC_BUILD "${CMAKE_BINARY_DIR}/shaderc-ndk")
+set(SHADERC_ARCHIVE "${SHADERC_BUILD}/libs/arm64-v8a/libshaderc_combined.a")
+add_custom_command(OUTPUT "${SHADERC_ARCHIVE}"
+    COMMAND "${ANDROID_NDK}/ndk-build" -C "${SHADERC_NDK_DIR}"
+        NDK_PROJECT_PATH=null APP_BUILD_SCRIPT=${SHADERC_NDK_DIR}/Android.mk
+        APP_STL=c++_static APP_ABI=arm64-v8a APP_PLATFORM=android-24
+        NDK_OUT=${SHADERC_BUILD}/obj NDK_LIBS_OUT=${SHADERC_BUILD}/libs
+        -j4 libshaderc_combined
+    VERBATIM)
+add_custom_target(gtasa_shaderc_build DEPENDS "${SHADERC_ARCHIVE}")
 add_subdirectory("${REPO_ROOT}/port/android/game" "${CMAKE_BINARY_DIR}/game")
 
 # libmain.so: SDL_main + every game object. android.app.lib_name is "main".
@@ -88,4 +103,4 @@ target_link_libraries(main
     m
     dl)
 
-add_dependencies(main main_hook hook_impl file_redirect_hook gsl_alloc_hook)
+add_dependencies(main gtasa_shaderc_build main_hook hook_impl file_redirect_hook gsl_alloc_hook)
