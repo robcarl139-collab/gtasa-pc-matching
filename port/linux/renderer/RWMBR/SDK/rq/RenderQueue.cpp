@@ -271,6 +271,27 @@ void RenderQueue::Initialize()
     }
 }
 
+#if defined(__ANDROID__)
+// Called on the SDL event thread only, after SDL has restored the existing EGL context.
+bool PortRendererResumeWorker()
+{
+    if (!renderQueue || renderQueue->multiThread || GraphicsThreadHandle)
+        return false;
+    renderQueue->Process();
+    renderQueue->Reset();
+    __atomic_store_n(&KillGraphicsThread, false, __ATOMIC_SEQ_CST);
+    OS_ThreadUnmakeCurrent();
+    renderQueue->multiThread = true;
+    GraphicsThreadHandle = OS_ThreadLaunch(GraphicsThread, NULL, 2, "RenderQueue", 0, OSTP_MAX);
+    if (!GraphicsThreadHandle) {
+        renderQueue->multiThread = false;
+        OS_ThreadMakeCurrent();
+        return false;
+    }
+    return true;
+}
+#endif
+
 void RenderQueue::Kill()
 {
     if (renderQueue->multiThread)
