@@ -65,6 +65,7 @@ add_library(gtasa_port_flags INTERFACE)
 target_compile_definitions(gtasa_port_flags INTERFACE
     PLATFORM_LINUX GTA_PORT NONMATCHING NOASM GTA_FIXES)
 target_compile_options(gtasa_port_flags INTERFACE
+    -O2
     -fno-strict-aliasing
     -fsigned-char
     -ffp-contract=off
