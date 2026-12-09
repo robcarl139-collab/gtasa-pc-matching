@@ -28,7 +28,6 @@
 #include "Peds/PlayerPed.h"
 #include "Vehicles/Vehicle.h"
 
-#include <atomic>
 #include <stdio.h>
 #include <string.h>
 
@@ -123,7 +122,7 @@ struct MissionState
 MissionState s_state;
 
 // written by GameActivity's UI thread, read and cleared by the game thread
-std::atomic<int> s_request{0};
+int s_request = 0;
 
 void SendPrompt(int value)
 {
@@ -322,7 +321,7 @@ void MissionEnded()
 // field of s_state.
 void HandleRequests()
 {
-    int request = s_request.exchange(0);
+    int request = __atomic_exchange_n(&s_request, 0, __ATOMIC_SEQ_CST);
 
     if (!request)
         return;
@@ -480,17 +479,17 @@ extern "C" int PortMissionSkipKeyPressed(int key, int isMissionScript)
 // GameActivity's "Retry" button.
 extern "C" void PortMissionRetry(void)
 {
-    s_request.fetch_or(MISSION_REQUEST_RETRY);
+    __atomic_fetch_or(&s_request, MISSION_REQUEST_RETRY, __ATOMIC_SEQ_CST);
 }
 
 // GameActivity's "Skip mission" button: retry, then let the mission pass itself.
 extern "C" void PortMissionSkip(void)
 {
-    s_request.fetch_or(MISSION_REQUEST_SKIP);
+    __atomic_fetch_or(&s_request, MISSION_REQUEST_SKIP, __ATOMIC_SEQ_CST);
 }
 
 // GameActivity's dialog was closed without a choice ("Not now").
 extern "C" void PortMissionDismissPrompt(void)
 {
-    s_request.fetch_or(MISSION_REQUEST_DISMISS);
+    __atomic_fetch_or(&s_request, MISSION_REQUEST_DISMISS, __ATOMIC_SEQ_CST);
 }
