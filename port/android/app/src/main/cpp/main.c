@@ -12,6 +12,7 @@
  */
 
 #include <SDL.h>
+#include <shaderc/shaderc.h>
 
 #include <android/log.h>
 #include <jni.h>
@@ -290,8 +291,25 @@ int main(int argc, char **argv)
     args[1] = NULL;
     char marker[1200];
     snprintf(marker, sizeof(marker), "%s/turnip/probe_once", user);
-    if (unlink(marker) == 0)
+    if (unlink(marker) == 0) {
+        const char *source = "#version 450\nvoid main(){gl_Position=vec4(0.0,0.0,0.0,1.0);}\n";
+        shaderc_compiler_t compiler = shaderc_compiler_initialize();
+        shaderc_compile_options_t options = shaderc_compile_options_initialize();
+        if (compiler && options) {
+            shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
+            shaderc_compilation_result_t spv = shaderc_compile_into_spv(compiler, source, strlen(source),
+                shaderc_vertex_shader, "test21.vert", "main", options);
+            if (spv) {
+                fprintf(stderr, "shaderc test21: status=%d bytes=%zu message=%s\n",
+                    (int)shaderc_result_get_compilation_status(spv), shaderc_result_get_length(spv),
+                    shaderc_result_get_error_message(spv));
+                shaderc_result_release(spv);
+            } else fprintf(stderr, "shaderc test21: no result\n");
+        } else fprintf(stderr, "shaderc test21: initialization failed\n");
+        if (options) shaderc_compile_options_release(options);
+        if (compiler) shaderc_compiler_release(compiler);
         result = PortTurnipStandaloneProbe();
+    }
     else
         result = gtasa_main(1, args);
 
