@@ -66,6 +66,8 @@ const char *Architecture()
 
 #if defined(__APPLE__)
 const char *const VULKAN_LIBRARY = "libvulkan.1.dylib";
+#elif defined(__ANDROID__)
+const char *const VULKAN_LIBRARY = "libvulkan.so";
 #else
 const char *const VULKAN_LIBRARY = "libvulkan.so.1";
 #endif
