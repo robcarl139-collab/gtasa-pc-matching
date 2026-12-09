@@ -744,7 +744,7 @@ static void Test19Present(PFN_vkGetInstanceProcAddr ip, VkInstance instance,
             fprintf(stderr, "turnip test19: surface lacks transfer destination usage\n"); break;
         }
         uint32_t n = 0;
-        TRY(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n));
+        TRY(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n, NULL));
         if (!n) break;
         std::vector<VkSurfaceFormatKHR> formats(n);
         TRY(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n, &formats[0]));
