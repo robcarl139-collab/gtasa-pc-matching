@@ -186,7 +186,7 @@ set(PLATFORM_SOURCES
     ${PLATFORM_GAME_SOURCES})
 
 add_library(gtasa_platform OBJECT ${PLATFORM_SOURCES})
-target_link_libraries(gtasa_platform PRIVATE gtasa_port_flags SDL2::SDL2 openal)
+target_link_libraries(gtasa_platform PRIVATE gtasa_port_flags SDL2::SDL2 openal adrenotools)
 target_include_directories(gtasa_platform PRIVATE ${REPO_ROOT}/src/Game ${REPO_ROOT}/src/RenderWare)
 foreach(source ${PLATFORM_GAME_SOURCES})
     set_property(SOURCE ${source} APPEND PROPERTY COMPILE_OPTIONS ${GAME_CXX_OPTIONS})
