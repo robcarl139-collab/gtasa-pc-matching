@@ -107,7 +107,10 @@ struct RenderQueue
         if (useMutex)
             OS_MutexObtain(commandMutex);
 
-        __sync_fetch_and_add((u_native *)&mainPointer, mainWorkPointer - mainPointer);
+        if (multiThread || useMutex)
+            __sync_fetch_and_add((u_native *)&mainPointer, mainWorkPointer - mainPointer);
+        else
+            mainPointer = mainWorkPointer;
 
         if (useMutex)
             OS_MutexRelease(commandMutex);
