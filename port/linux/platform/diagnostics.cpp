@@ -819,7 +819,7 @@ void ReportVulkanDevices(std::vector<std::string> &verdicts, void *customLoader 
                 deviceInfo.pQueueCreateInfos = &queueInfo;
                 deviceInfo.enabledExtensionCount = 2;
                 deviceInfo.ppEnabledExtensionNames = extensions;
-                VkDevice testDevice = VK_NULL_HANDLE;
+                VkDevice testDevice = NULL;
                 VkResult status = createDevice(devices[i], &deviceInfo, NULL, &testDevice);
                 fprintf(stderr, "turnip test16: vkCreateDevice = %d (queue %u)\n", (int)status, q);
                 if (status == VK_SUCCESS) {
