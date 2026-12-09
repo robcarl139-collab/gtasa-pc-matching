@@ -62,6 +62,15 @@ add_subdirectory("${SDL2_DIR}" "${CMAKE_BINARY_DIR}/SDL2" EXCLUDE_FROM_ALL)
 include(FetchContent)
 FetchContent_Declare(adrenotools_src GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git GIT_TAG 8fae8ce254dfc1344527e05301e43f37dea2df80 GIT_SUBMODULES_RECURSE TRUE)
 FetchContent_MakeAvailable(adrenotools_src)
+FetchContent_Declare(volk_src GIT_REPOSITORY https://github.com/zeux/volk.git GIT_TAG vulkan-sdk-1.3.280.0)
+FetchContent_GetProperties(volk_src)
+if(NOT volk_src_POPULATED)
+    FetchContent_Populate(volk_src)
+endif()
+add_library(gtasa_volk STATIC "${volk_src_SOURCE_DIR}/volk.c")
+target_include_directories(gtasa_volk PUBLIC "${volk_src_SOURCE_DIR}")
+target_compile_definitions(gtasa_volk PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
+target_link_libraries(gtasa_volk PRIVATE dl)
 # Use the NDK's shaderc sources, building an ARM64 static library for runtime GLSL compilation.
 set(SHADERC_NDK_DIR "${ANDROID_NDK}/sources/third_party/shaderc")
 if(NOT EXISTS "${SHADERC_NDK_DIR}/Android.mk")
@@ -97,7 +106,7 @@ message(STATUS "Shaderc headers: ${SHADERC_INCLUDE_DIR}")
 add_subdirectory("${REPO_ROOT}/port/android/game" "${CMAKE_BINARY_DIR}/game")
 
 # libmain.so: SDL_main + every game object. android.app.lib_name is "main".
-add_library(main SHARED main.c ${GTASA_CORE_OBJECTS})
+add_library(main SHARED main.c "${REPO_ROOT}/port/android/platform/turnip_surface.cpp" ${GTASA_CORE_OBJECTS})
 set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
 
 target_compile_options(main PRIVATE -Wall -Wextra -O2)
@@ -114,6 +123,7 @@ target_link_libraries(main
     gtasa_vorbis
     adrenotools
     gtasa_shaderc
+    gtasa_volk
     OpenSLES
     android
     log
