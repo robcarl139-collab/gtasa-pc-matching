@@ -34,6 +34,10 @@
 
 #include "skeleton/skeleton.h"
 
+#if defined(__ANDROID__)
+extern void PortRendererClose();
+#endif
+
 namespace {
 
 SDL_Window *window;
@@ -61,6 +65,22 @@ int gameWidth, gameHeight;  // the video mode's, which the renderer scales to th
 // events, and when they were last read (PortNanoseconds; 0 before the first), for PortWindowKeepAlive and the trace's
 // long gaps
 pthread_t eventThread;
+#if defined(__ANDROID__)
+// SDL 2.30.9 backs up EGL on the event thread after delivering background events.
+// Drain and stop the worker before that backup. Keep synchronous rendering thereafter.
+bool handingOffContext = false;
+int SDLCALL AndroidBackgroundWatch(void *, SDL_Event *event)
+{
+    if (event->type == SDL_APP_WILLENTERBACKGROUND &&
+        pthread_equal(pthread_self(), eventThread) && !handingOffContext) {
+        handingOffContext = true;
+        PortRendererClose();
+        handingOffContext = false;
+        fprintf(stderr, "android lifecycle: renderer handed back to event thread\n");
+    }
+    return 1;
+}
+#endif
 unsigned long long lastPump;
 bool pumpTrace;
 // the trace's longest gap, and the pump that ended it, said at the end
@@ -508,6 +528,9 @@ bool PortWindowInitialise()
     if (SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) != 0)
         fprintf(stderr, "SDL_InitSubSystem (pads): %s\n", SDL_GetError());
     eventThread = pthread_self();
+#if defined(__ANDROID__)
+    SDL_AddEventWatch(AndroidBackgroundWatch, NULL);
+#endif
     pumpTrace = getenv("GTASA_PORT_TRACE") != NULL;
     StartTestPads();
 #if defined(__ANDROID__)
@@ -1025,6 +1048,10 @@ void PortWindowSetTitle(const char *title)
 // a pump at most every 100 ms (a few of the loading screens' frames at vsync), so it costs next to nothing
 void PortWindowKeepAlive(const char *where)
 {
+#if defined(__ANDROID__)
+    if (handingOffContext)
+        return;
+#endif
     if (!pthread_equal(pthread_self(), eventThread) || PortNanoseconds() - lastPump < 100000000ull)
         return;
     SDL_PumpEvents();
