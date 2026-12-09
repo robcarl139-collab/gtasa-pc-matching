@@ -41,7 +41,14 @@ public class GameActivity extends SDLActivity {
     protected void onPause() {
         if (controls != null)
             controls.releaseAll();
+        android.util.Log.i("GTASAPort", "Activity onPause");
         super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        android.util.Log.i("GTASAPort", "Activity onResume");
     }
 
     /**
