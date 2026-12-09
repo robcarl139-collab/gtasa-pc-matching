@@ -1735,6 +1735,8 @@ extern "C" void __stack_chk_fail(void)
 }
 #endif
 
+extern void PortHangWatchdogStop();
+
 #if defined(__ANDROID__)
 // SDL2's Android activity calls SDL_main, which calls this (port/android/app/src/main/cpp/main.c)
 extern "C" int gtasa_main(int argc, char **argv)
@@ -1787,7 +1789,6 @@ int main(int argc, char **argv)
         sigaction(SIGABRT, &action, NULL);
     }
     PortHangWatchdogStart(DescribeGameForHang);
-    extern void PortHangWatchdogStop();
     struct WatchdogSessionGuard {
         ~WatchdogSessionGuard() {
             fprintf(stderr, "game lifecycle: main function exiting\n");
