@@ -120,6 +120,7 @@ static VkQueryPool gpuQueries;
 static uint32_t gpuTimestampBits;
 static double gpuTotalMs, gpuMaxMs, gpuSceneMs, gpuFinalMs;
 static unsigned gpuSamples;
+static unsigned perfRenderPasses, perfBarriers, perfResolves, perfDiscardClears;
 static void ReadGpuTime(Frame &frame) {
     if (!gpuQueries || !frame.timed) return;
     frame.timed = false;
@@ -138,11 +139,12 @@ static void ReportAndroidPerf()
     if (!perfStart) perfStart = now;
     ++perfFrames;
     if (now - perfStart < 1000000000ULL) return;
-    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u gpu=%.2f gpuMax=%.2f gpuSamples=%u scene=%.2f finalPass=%.2f\n",
+    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u gpu=%.2f gpuMax=%.2f gpuSamples=%u scene=%.2f finalPass=%.2f passes=%.2f barriers=%.2f resolves=%.2f msaa=%u discardClears=%u\n",
         perfMode, perfImages, perfFrames, perfFence / 1e6 / perfFrames, perfAcquire / 1e6 / perfFrames,
         perfSubmit / 1e6 / perfFrames, perfPresent / 1e6 / perfFrames,
-        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines, gpuSamples ? gpuTotalMs / gpuSamples : 0.0, gpuMaxMs, gpuSamples, gpuSamples ? gpuSceneMs / gpuSamples : 0.0, gpuSamples ? gpuFinalMs / gpuSamples : 0.0);
+        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines, gpuSamples ? gpuTotalMs / gpuSamples : 0.0, gpuMaxMs, gpuSamples, gpuSamples ? gpuSceneMs / gpuSamples : 0.0, gpuSamples ? gpuFinalMs / gpuSamples : 0.0, double(perfRenderPasses)/perfFrames, double(perfBarriers)/perfFrames, double(perfResolves)/perfFrames, (unsigned)backSamples, perfDiscardClears);
     gpuTotalMs = gpuMaxMs = gpuSceneMs = gpuFinalMs = 0; gpuSamples = 0;
+    perfRenderPasses = perfBarriers = perfResolves = perfDiscardClears = 0;
     perfStart = now; perfFrames = perfSyncCount = 0;
     perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
 }
@@ -531,6 +533,7 @@ bool MakeSwapchain()
     perfImages = count;
     perfStart = 0;
     gpuTotalMs = gpuMaxMs = gpuSceneMs = gpuFinalMs = 0; gpuSamples = 0;
+    perfRenderPasses = perfBarriers = perfResolves = perfDiscardClears = 0;
     perfFrames = perfSyncCount = 0;
     perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
 #endif
@@ -852,13 +855,21 @@ void Present()
         info.layerCount = 1;
         info.colorAttachmentCount = 1;
         info.pColorAttachments = &color;
-        vkCmdBeginRendering(cmd, &info);
         // the largest rectangle of the back buffer's aspect, centred (rwmbr_gl.cpp's)
         int width = swapExtent.width, height = swapExtent.height;
         if ((long long)swapExtent.width * backColor.height > (long long)swapExtent.height * backColor.width)
             width = (int)((long long)swapExtent.height * backColor.width / backColor.height);
         else
             height = (int)((long long)swapExtent.width * backColor.height / backColor.width);
+#if defined(__ANDROID__)
+        // The fullscreen triangle writes all four channels without blending or discard.
+        // Preserve black bars when the viewport does not cover the entire attachment.
+        if ((unsigned)width == swapExtent.width && (unsigned)height == swapExtent.height) {
+            color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            ++perfDiscardClears;
+        }
+#endif
+        vkCmdBeginRendering(cmd, &info);
         VkViewport viewport = {(float)((swapExtent.width - width) / 2), (float)((swapExtent.height - height) / 2),
                                (float)width, (float)height, 0.0f, 1.0f};
         VkRect2D scissor = {{0, 0}, swapExtent};
@@ -1039,6 +1050,9 @@ void EndRendering()
 void Barrier(VkPipelineStageFlags srcStages, VkAccessFlags srcAccess, VkPipelineStageFlags dstStages,
              VkAccessFlags dstAccess)
 {
+#if defined(__ANDROID__)
+    ++perfBarriers;
+#endif
     VkMemoryBarrier barrier = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     barrier.srcAccessMask = srcAccess;
     barrier.dstAccessMask = dstAccess;
@@ -1149,6 +1163,9 @@ void BeginRendering()
     info.pColorAttachments = &colorAttachment;
     info.pDepthAttachment = depth ? &depthAttachment : NULL;
     info.pStencilAttachment = depth ? &depthAttachment : NULL;
+#if defined(__ANDROID__)
+    ++perfRenderPasses;
+#endif
     vkCmdBeginRendering(cmd, &info);
     rendering = true;
     color->drawnTo = true;
@@ -1485,6 +1502,9 @@ void ResolveBack()
 {
     if (!backUnresolved)
         return;
+#if defined(__ANDROID__)
+    ++perfResolves;
+#endif
     backUnresolved = false;
     EndRendering();
     // the multisampled colour's drawing, and the reads of the last resolve (the swap's pass, copies), before it's
@@ -1792,7 +1812,7 @@ bool Open()
         qi.queryCount = FRAMES*3;
         if (vkCreateQueryPool(device, &qi, NULL, &gpuQueries) != VK_SUCCESS) gpuQueries = VK_NULL_HANDLE;
     }
-    fprintf(stderr, "renderer: Vulkan Test33 GPU timestamps=%d bits=%u period=%.3f ns\n", !!gpuQueries, gpuTimestampBits, properties.limits.timestampPeriod);
+    fprintf(stderr, "renderer: Vulkan Test34 GPU timestamps=%d bits=%u period=%.3f ns\n", !!gpuQueries, gpuTimestampBits, properties.limits.timestampPeriod);
 #endif
     MemoryInit();
     CacheInit();
