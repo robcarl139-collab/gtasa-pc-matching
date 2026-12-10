@@ -111,14 +111,16 @@ unsigned long long lastPresent;
 #if defined(__ANDROID__)
 static unsigned long long perfStart, perfFence, perfAcquire, perfSubmit, perfPresent, perfSync;
 static unsigned perfFrames, perfSyncCount;
+static int perfMode = -1;
+static unsigned perfImages;
 static void ReportAndroidPerf()
 {
     unsigned long long now = RQ_Nanoseconds();
     if (!perfStart) perfStart = now;
     ++perfFrames;
     if (now - perfStart < 1000000000ULL) return;
-    fprintf(stderr, "vkperf: frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u\n",
-        perfFrames, perfFence / 1e6 / perfFrames, perfAcquire / 1e6 / perfFrames,
+    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u\n",
+        perfMode, perfImages, perfFrames, perfFence / 1e6 / perfFrames, perfAcquire / 1e6 / perfFrames,
         perfSubmit / 1e6 / perfFrames, perfPresent / 1e6 / perfFrames,
         perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines);
     perfStart = now; perfFrames = perfSyncCount = 0;
@@ -469,6 +471,14 @@ bool MakeSwapchain()
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if (!(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR))
         info.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+#if defined(__ANDROID__)
+    // Test one extra image only for mailbox, to absorb transient compositor backpressure.
+    if (mode == VK_PRESENT_MODE_MAILBOX_KHR && (!caps.maxImageCount || count < caps.maxImageCount)) {
+        ++count;
+        info.minImageCount = count;
+    }
+    fprintf(stderr, "renderer: Vulkan Test31 mode=%d requestedImages=%u\n", (int)mode, count);
+#endif
     info.presentMode = mode;
     info.clipped = VK_TRUE;
     info.oldSwapchain = swapchain;
@@ -488,6 +498,13 @@ bool MakeSwapchain()
 #endif
     DestroySwapchainViews();
     vkGetSwapchainImagesKHR(device, swapchain, &count, NULL);
+#if defined(__ANDROID__)
+    perfMode = (int)mode;
+    perfImages = count;
+    perfStart = 0;
+    perfFrames = perfSyncCount = 0;
+    perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
+#endif
     swapImages.resize(count);
     vkGetSwapchainImagesKHR(device, swapchain, &count, Data(swapImages));
     for (uint32_t i = 0; i < count; i++)
