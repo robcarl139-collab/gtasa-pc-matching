@@ -432,6 +432,21 @@ bool MakeSwapchain()
                            (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR && mode == VK_PRESENT_MODE_FIFO_KHR)))
             mode = modes[i];
     }
+#if defined(__ANDROID__)
+    // A mailbox replaces queued frames instead of waiting for each one to scan out.
+    // Preserve explicit VSync and only request a mode actually advertised by WSI.
+    if (!swapVsync) {
+        for (size_t i = 0; i < modes.size(); ++i)
+            if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR) {
+                mode = VK_PRESENT_MODE_MAILBOX_KHR;
+                break;
+            }
+    }
+    fprintf(stderr, "renderer: Vulkan Android present mode=%d vsync=%d minImages=%u maxImages=%u requested=%u available:",
+        (int)mode, (int)swapVsync, caps.minImageCount, caps.maxImageCount, count);
+    for (size_t i = 0; i < modes.size(); ++i) fprintf(stderr, " %d", (int)modes[i]);
+    fprintf(stderr, "\n");
+#endif
     VkSwapchainCreateInfoKHR info = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = surface;
     info.minImageCount = count;
