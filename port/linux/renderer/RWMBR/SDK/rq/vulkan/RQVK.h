@@ -114,6 +114,10 @@ VkCommandBuffer UploadCmd();
 bool UploadImage(VKImage &image, VkBuffer buffer, const VkBufferImageCopy &copy);
 // the rendering on the selected target, begun if it isn't
 void BeginRendering();
+#if defined(__ANDROID__)
+// Try an attachment load-op clear when starting a fresh full-target rendering.
+bool TryBeginRenderingWithClear(const VkClearAttachment *attachments, uint32_t count);
+#endif
 // the data of this frame's commands
 VKSlice Allocate(VkDeviceSize size, VkDeviceSize alignment);
 // run once the frame that's recording has finished on the GPU: a copy of the function (a lambda), kept as

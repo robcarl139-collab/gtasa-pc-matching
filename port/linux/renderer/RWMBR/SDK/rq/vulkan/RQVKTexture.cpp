@@ -840,6 +840,13 @@ void RQ_Command_rqTargetClear(char *&qData)
         if (x1 <= x0 || y1 <= y0)
             return;
     }
+#if defined(__ANDROID__)
+    // Only a complete target clear may replace its attachment load operation.
+    // Existing in-pass clears and scissored clears retain their original behavior.
+    if (x0 == 0 && y0 == 0 && x1 == (int)width && y1 == (int)height &&
+        vk::TryBeginRenderingWithClear(attachments, count))
+        return;
+#endif
     VkClearRect rect = {{{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}}, 0, 1};
     vk::BeginRendering();
     vkCmdClearAttachments(vk::Cmd(), count, attachments, 1, &rect);

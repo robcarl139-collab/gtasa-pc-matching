@@ -120,7 +120,7 @@ static VkQueryPool gpuQueries;
 static uint32_t gpuTimestampBits;
 static double gpuTotalMs, gpuMaxMs, gpuSceneMs, gpuFinalMs;
 static unsigned gpuSamples;
-static unsigned perfRenderPasses, perfBarriers, perfResolves, perfDiscardClears;
+static unsigned perfRenderPasses, perfBarriers, perfResolves, perfDiscardClears, perfLoadClears;
 static void ReadGpuTime(Frame &frame) {
     if (!gpuQueries || !frame.timed) return;
     frame.timed = false;
@@ -139,12 +139,12 @@ static void ReportAndroidPerf()
     if (!perfStart) perfStart = now;
     ++perfFrames;
     if (now - perfStart < 1000000000ULL) return;
-    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u gpu=%.2f gpuMax=%.2f gpuSamples=%u scene=%.2f finalPass=%.2f passes=%.2f barriers=%.2f resolves=%.2f msaa=%u discardClears=%u\n",
+    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u gpu=%.2f gpuMax=%.2f gpuSamples=%u scene=%.2f finalPass=%.2f passes=%.2f barriers=%.2f resolves=%.2f msaa=%u discardClears=%u loadClears=%u\n",
         perfMode, perfImages, perfFrames, perfFence / 1e6 / perfFrames, perfAcquire / 1e6 / perfFrames,
         perfSubmit / 1e6 / perfFrames, perfPresent / 1e6 / perfFrames,
-        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines, gpuSamples ? gpuTotalMs / gpuSamples : 0.0, gpuMaxMs, gpuSamples, gpuSamples ? gpuSceneMs / gpuSamples : 0.0, gpuSamples ? gpuFinalMs / gpuSamples : 0.0, double(perfRenderPasses)/perfFrames, double(perfBarriers)/perfFrames, double(perfResolves)/perfFrames, (unsigned)backSamples, perfDiscardClears);
+        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines, gpuSamples ? gpuTotalMs / gpuSamples : 0.0, gpuMaxMs, gpuSamples, gpuSamples ? gpuSceneMs / gpuSamples : 0.0, gpuSamples ? gpuFinalMs / gpuSamples : 0.0, double(perfRenderPasses)/perfFrames, double(perfBarriers)/perfFrames, double(perfResolves)/perfFrames, (unsigned)backSamples, perfDiscardClears, perfLoadClears);
     gpuTotalMs = gpuMaxMs = gpuSceneMs = gpuFinalMs = 0; gpuSamples = 0;
-    perfRenderPasses = perfBarriers = perfResolves = perfDiscardClears = 0;
+    perfRenderPasses = perfBarriers = perfResolves = perfDiscardClears = perfLoadClears = 0;
     perfStart = now; perfFrames = perfSyncCount = 0;
     perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
 }
@@ -533,7 +533,7 @@ bool MakeSwapchain()
     perfImages = count;
     perfStart = 0;
     gpuTotalMs = gpuMaxMs = gpuSceneMs = gpuFinalMs = 0; gpuSamples = 0;
-    perfRenderPasses = perfBarriers = perfResolves = perfDiscardClears = 0;
+    perfRenderPasses = perfBarriers = perfResolves = perfDiscardClears = perfLoadClears = 0;
     perfFrames = perfSyncCount = 0;
     perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
 #endif
@@ -1120,7 +1120,7 @@ bool UploadImage(VKImage &image, VkBuffer buffer, const VkBufferImageCopy &copy)
     return true;
 }
 
-void BeginRendering()
+static void BeginRenderingImpl(const VkClearAttachment *clears, uint32_t clearCount)
 {
     VkCommandBuffer cmd = Cmd();
     if (rendering)
@@ -1155,6 +1155,27 @@ void BeginRendering()
         depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     }
+    VkRenderingAttachmentInfo stencilAttachment = depthAttachment;
+    // Depth and stencil share an image view but their load operations can differ.
+    for (uint32_t i = 0; i < clearCount; ++i)
+    {
+        const VkClearAttachment &clear = clears[i];
+        if (clear.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT)
+        {
+            colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            colorAttachment.clearValue = clear.clearValue;
+        }
+        if (depth && (clear.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT))
+        {
+            depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            depthAttachment.clearValue = clear.clearValue;
+        }
+        if (depth && (clear.aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT))
+        {
+            stencilAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            stencilAttachment.clearValue = clear.clearValue;
+        }
+    }
     VkRenderingInfo info = {VK_STRUCTURE_TYPE_RENDERING_INFO};
     info.renderArea.extent.width = color->width;
     info.renderArea.extent.height = color->height;
@@ -1162,7 +1183,7 @@ void BeginRendering()
     info.colorAttachmentCount = 1;
     info.pColorAttachments = &colorAttachment;
     info.pDepthAttachment = depth ? &depthAttachment : NULL;
-    info.pStencilAttachment = depth ? &depthAttachment : NULL;
+    info.pStencilAttachment = depth ? &stencilAttachment : NULL;
 #if defined(__ANDROID__)
     ++perfRenderPasses;
 #endif
@@ -1170,6 +1191,23 @@ void BeginRendering()
     rendering = true;
     color->drawnTo = true;
 }
+
+void BeginRendering()
+{
+    BeginRenderingImpl(NULL, 0);
+}
+
+#if defined(__ANDROID__)
+bool TryBeginRenderingWithClear(const VkClearAttachment *attachments, uint32_t count)
+{
+    // Do not break an already-active render pass, and retain the old clear path as a fallback.
+    if (rendering || !count)
+        return false;
+    BeginRenderingImpl(attachments, count);
+    perfLoadClears += count;
+    return true;
+}
+#endif
 
 VKSlice Allocate(VkDeviceSize size, VkDeviceSize alignment)
 {
@@ -1812,7 +1850,7 @@ bool Open()
         qi.queryCount = FRAMES*3;
         if (vkCreateQueryPool(device, &qi, NULL, &gpuQueries) != VK_SUCCESS) gpuQueries = VK_NULL_HANDLE;
     }
-    fprintf(stderr, "renderer: Vulkan Test34 GPU timestamps=%d bits=%u period=%.3f ns\n", !!gpuQueries, gpuTimestampBits, properties.limits.timestampPeriod);
+    fprintf(stderr, "renderer: Vulkan Test35 GPU timestamps=%d bits=%u period=%.3f ns\n", !!gpuQueries, gpuTimestampBits, properties.limits.timestampPeriod);
 #endif
     MemoryInit();
     CacheInit();
