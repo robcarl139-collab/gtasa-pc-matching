@@ -1096,7 +1096,7 @@ bool PortWindowPollEvent(PortEvent *event)
                     androidBackgroundWait = false;
                     PortHangWaitForUser(false);
                 }
-                if (context && SDL_GL_GetCurrentContext() == context) {
+                if (vulkanWindow || (context && SDL_GL_GetCurrentContext() == context)) {
                     if (PortRendererResumeWorker())
                         fprintf(stderr, "android lifecycle: render worker restarted\n");
                 } else {
