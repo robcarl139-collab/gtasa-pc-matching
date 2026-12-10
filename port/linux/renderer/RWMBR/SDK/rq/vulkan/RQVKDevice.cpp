@@ -118,16 +118,18 @@ static int perfMode = -1;
 static unsigned perfImages;
 static VkQueryPool gpuQueries;
 static uint32_t gpuTimestampBits;
-static double gpuTotalMs, gpuMaxMs;
+static double gpuTotalMs, gpuMaxMs, gpuSceneMs, gpuFinalMs;
 static unsigned gpuSamples;
 static void ReadGpuTime(Frame &frame) {
     if (!gpuQueries || !frame.timed) return;
     frame.timed = false;
-    uint64_t ticks[2] = {};
-    if (vkGetQueryPoolResults(device, gpuQueries, (uint32_t)(&frame - frames)*2, 2, sizeof(ticks), ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
-    uint64_t delta = ticks[1] - ticks[0];
-    if (gpuTimestampBits < 64) delta &= (uint64_t(1) << gpuTimestampBits) - 1;
-    double ms = double(delta) * properties.limits.timestampPeriod / 1e6;
+    uint64_t ticks[3] = {};
+    if (vkGetQueryPoolResults(device, gpuQueries, (uint32_t)(&frame - frames)*3, 3, sizeof(ticks), ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+    uint64_t mask = gpuTimestampBits < 64 ? (uint64_t(1) << gpuTimestampBits) - 1 : UINT64_MAX;
+    double scale = properties.limits.timestampPeriod / 1e6;
+    double ms = double((ticks[2] - ticks[0]) & mask) * scale;
+    gpuSceneMs += double((ticks[1] - ticks[0]) & mask) * scale;
+    gpuFinalMs += double((ticks[2] - ticks[1]) & mask) * scale;
     gpuTotalMs += ms; if (ms > gpuMaxMs) gpuMaxMs = ms; ++gpuSamples;
 }
 static void ReportAndroidPerf()
@@ -136,11 +138,11 @@ static void ReportAndroidPerf()
     if (!perfStart) perfStart = now;
     ++perfFrames;
     if (now - perfStart < 1000000000ULL) return;
-    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u gpu=%.2f gpuMax=%.2f gpuSamples=%u\n",
+    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u gpu=%.2f gpuMax=%.2f gpuSamples=%u scene=%.2f finalPass=%.2f\n",
         perfMode, perfImages, perfFrames, perfFence / 1e6 / perfFrames, perfAcquire / 1e6 / perfFrames,
         perfSubmit / 1e6 / perfFrames, perfPresent / 1e6 / perfFrames,
-        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines, gpuSamples ? gpuTotalMs / gpuSamples : 0.0, gpuMaxMs, gpuSamples);
-    gpuTotalMs = gpuMaxMs = 0; gpuSamples = 0;
+        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines, gpuSamples ? gpuTotalMs / gpuSamples : 0.0, gpuMaxMs, gpuSamples, gpuSamples ? gpuSceneMs / gpuSamples : 0.0, gpuSamples ? gpuFinalMs / gpuSamples : 0.0);
+    gpuTotalMs = gpuMaxMs = gpuSceneMs = gpuFinalMs = 0; gpuSamples = 0;
     perfStart = now; perfFrames = perfSyncCount = 0;
     perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
 }
@@ -268,8 +270,8 @@ void BeginCommandBuffer(Frame &frame)
     Check(vkBeginCommandBuffer(frame.cmd, &begin), "vkBeginCommandBuffer");
 #if defined(__ANDROID__)
     if (gpuQueries) {
-        uint32_t q = (uint32_t)(&frame - frames)*2;
-        vkCmdResetQueryPool(frame.cmd, gpuQueries, q, 2);
+        uint32_t q = (uint32_t)(&frame - frames)*3;
+        vkCmdResetQueryPool(frame.cmd, gpuQueries, q, 3);
         vkCmdWriteTimestamp(frame.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, gpuQueries, q);
     }
 #endif
@@ -528,7 +530,7 @@ bool MakeSwapchain()
     perfMode = (int)mode;
     perfImages = count;
     perfStart = 0;
-    gpuTotalMs = gpuMaxMs = 0; gpuSamples = 0;
+    gpuTotalMs = gpuMaxMs = gpuSceneMs = gpuFinalMs = 0; gpuSamples = 0;
     perfFrames = perfSyncCount = 0;
     perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
 #endif
@@ -818,6 +820,11 @@ void Present()
     VKBuffer shotBuffer;
     if (present)
     {
+#if defined(__ANDROID__)
+        // Boundary after scene/resolve, before fullscreen gamma/FXAA and presentation transition.
+        if (gpuQueries)
+            vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuQueries, frameIndex*3+1);
+#endif
         // the back buffer's drawing and copies, before the swap's pass samples it
         Barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -923,7 +930,7 @@ void Present()
 #if defined(__ANDROID__)
     frame.timed = gpuQueries && present;
     if (frame.timed)
-        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuQueries, frameIndex*2+1);
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuQueries, frameIndex*3+2);
 #endif
     Check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
     VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -1782,10 +1789,10 @@ bool Open()
     if (gpuTimestampBits && properties.limits.timestampPeriod > 0 && vkCreateQueryPool && vkCmdWriteTimestamp && vkCmdResetQueryPool && vkGetQueryPoolResults && vkDestroyQueryPool) {
         VkQueryPoolCreateInfo qi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        qi.queryCount = FRAMES*2;
+        qi.queryCount = FRAMES*3;
         if (vkCreateQueryPool(device, &qi, NULL, &gpuQueries) != VK_SUCCESS) gpuQueries = VK_NULL_HANDLE;
     }
-    fprintf(stderr, "renderer: Vulkan Test32 GPU timestamps=%d bits=%u period=%.3f ns\n", !!gpuQueries, gpuTimestampBits, properties.limits.timestampPeriod);
+    fprintf(stderr, "renderer: Vulkan Test33 GPU timestamps=%d bits=%u period=%.3f ns\n", !!gpuQueries, gpuTimestampBits, properties.limits.timestampPeriod);
 #endif
     MemoryInit();
     CacheInit();
