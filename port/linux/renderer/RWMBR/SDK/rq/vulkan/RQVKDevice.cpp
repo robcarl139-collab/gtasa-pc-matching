@@ -64,6 +64,9 @@ struct Frame
     VkDeviceSize used;
     std::vector<DeferredBase *> deletes;
     bool submitted;
+#if defined(__ANDROID__)
+    bool timed;
+#endif
 };
 
 bool trace;
@@ -113,16 +116,31 @@ static unsigned long long perfStart, perfFence, perfAcquire, perfSubmit, perfPre
 static unsigned perfFrames, perfSyncCount;
 static int perfMode = -1;
 static unsigned perfImages;
+static VkQueryPool gpuQueries;
+static uint32_t gpuTimestampBits;
+static double gpuTotalMs, gpuMaxMs;
+static unsigned gpuSamples;
+static void ReadGpuTime(Frame &frame) {
+    if (!gpuQueries || !frame.timed) return;
+    frame.timed = false;
+    uint64_t ticks[2] = {};
+    if (vkGetQueryPoolResults(device, gpuQueries, (uint32_t)(&frame - frames)*2, 2, sizeof(ticks), ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+    uint64_t delta = ticks[1] - ticks[0];
+    if (gpuTimestampBits < 64) delta &= (uint64_t(1) << gpuTimestampBits) - 1;
+    double ms = double(delta) * properties.limits.timestampPeriod / 1e6;
+    gpuTotalMs += ms; if (ms > gpuMaxMs) gpuMaxMs = ms; ++gpuSamples;
+}
 static void ReportAndroidPerf()
 {
     unsigned long long now = RQ_Nanoseconds();
     if (!perfStart) perfStart = now;
     ++perfFrames;
     if (now - perfStart < 1000000000ULL) return;
-    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u\n",
+    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u gpu=%.2f gpuMax=%.2f gpuSamples=%u\n",
         perfMode, perfImages, perfFrames, perfFence / 1e6 / perfFrames, perfAcquire / 1e6 / perfFrames,
         perfSubmit / 1e6 / perfFrames, perfPresent / 1e6 / perfFrames,
-        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines);
+        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines, gpuSamples ? gpuTotalMs / gpuSamples : 0.0, gpuMaxMs, gpuSamples);
+    gpuTotalMs = gpuMaxMs = 0; gpuSamples = 0;
     perfStart = now; perfFrames = perfSyncCount = 0;
     perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
 }
@@ -248,6 +266,13 @@ void BeginCommandBuffer(Frame &frame)
     VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     Check(vkBeginCommandBuffer(frame.cmd, &begin), "vkBeginCommandBuffer");
+#if defined(__ANDROID__)
+    if (gpuQueries) {
+        uint32_t q = (uint32_t)(&frame - frames)*2;
+        vkCmdResetQueryPool(frame.cmd, gpuQueries, q, 2);
+        vkCmdWriteTimestamp(frame.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, gpuQueries, q);
+    }
+#endif
     recording = true;
     rendering = false;
     InvalidateState();
@@ -266,6 +291,7 @@ void BeginFrame()
         PortWaitNote(NULL);
 #if defined(__ANDROID__)
         perfFence += RQ_Nanoseconds() - fenceStart;
+        ReadGpuTime(frame);
 #endif
         Check(vkResetFences(device, 1, &frame.fence), "vkResetFences");
         frame.submitted = false;
@@ -502,6 +528,7 @@ bool MakeSwapchain()
     perfMode = (int)mode;
     perfImages = count;
     perfStart = 0;
+    gpuTotalMs = gpuMaxMs = 0; gpuSamples = 0;
     perfFrames = perfSyncCount = 0;
     perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
 #endif
@@ -893,6 +920,11 @@ void Present()
         vkCmdPipelineBarrier(cmd, presentSrcStage, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1,
                              &toPresent);
     }
+#if defined(__ANDROID__)
+    frame.timed = gpuQueries && present;
+    if (frame.timed)
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuQueries, frameIndex*2+1);
+#endif
     Check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
     VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkCommandBuffer cmds[2];
@@ -1528,6 +1560,10 @@ bool Fail(const char *format, ...)
         DestroySwapchainViews();
         if (swapchain)
             vkDestroySwapchainKHR(device, swapchain, NULL);
+ #if defined(__ANDROID__)
+        if (gpuQueries) vkDestroyQueryPool(device, gpuQueries, NULL);
+        gpuQueries = VK_NULL_HANDLE;
+#endif
         vkDestroyDevice(device, NULL);
     }
     if (surface)
@@ -1683,6 +1719,9 @@ bool Open()
                 {
                     physicalDevice = devices[i];
                     queueFamily = f;
+#if defined(__ANDROID__)
+                    gpuTimestampBits = families[f].timestampValidBits;
+#endif
                     properties = deviceProperties;
                 }
             }
@@ -1739,6 +1778,15 @@ bool Open()
     volkLoadDevice(device);
 #endif
     vkGetDeviceQueue(device, queueFamily, 0, &queue);
+#if defined(__ANDROID__)
+    if (gpuTimestampBits && properties.limits.timestampPeriod > 0 && vkCreateQueryPool && vkCmdWriteTimestamp && vkCmdResetQueryPool && vkGetQueryPoolResults && vkDestroyQueryPool) {
+        VkQueryPoolCreateInfo qi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = FRAMES*2;
+        if (vkCreateQueryPool(device, &qi, NULL, &gpuQueries) != VK_SUCCESS) gpuQueries = VK_NULL_HANDLE;
+    }
+    fprintf(stderr, "renderer: Vulkan Test32 GPU timestamps=%d bits=%u period=%.3f ns\n", !!gpuQueries, gpuTimestampBits, properties.limits.timestampPeriod);
+#endif
     MemoryInit();
     CacheInit();
     // vertices and indices written in place where the device's memory is the host's (an integrated GPU, lavapipe),
@@ -1838,6 +1886,9 @@ bool Open()
         frames[i].chunk = 0;
         frames[i].used = 0;
         frames[i].submitted = false;
+#if defined(__ANDROID__)
+        frames[i].timed = false;
+#endif
     }
     nearestSampler = MakeSampler(VK_FILTER_NEAREST);
     linearSampler = MakeSampler(VK_FILTER_LINEAR);
