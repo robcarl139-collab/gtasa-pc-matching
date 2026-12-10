@@ -1096,6 +1096,7 @@ bool PortWindowPollEvent(PortEvent *event)
                     androidBackgroundWait = false;
                     PortHangWaitForUser(false);
                 }
+                // Vulkan does not require an EGL context to resume its render worker.
                 if (vulkanWindow || (context && SDL_GL_GetCurrentContext() == context)) {
                     if (PortRendererResumeWorker())
                         fprintf(stderr, "android lifecycle: render worker restarted\n");
