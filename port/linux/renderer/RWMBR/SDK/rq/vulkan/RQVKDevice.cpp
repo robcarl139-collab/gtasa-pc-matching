@@ -108,6 +108,23 @@ shaderc_compiler_t compiler;
 #endif
 int frameNumber;
 unsigned long long lastPresent;
+#if defined(__ANDROID__)
+static unsigned long long perfStart, perfFence, perfAcquire, perfSubmit, perfPresent, perfSync;
+static unsigned perfFrames, perfSyncCount;
+static void ReportAndroidPerf()
+{
+    unsigned long long now = RQ_Nanoseconds();
+    if (!perfStart) perfStart = now;
+    ++perfFrames;
+    if (now - perfStart < 1000000000ULL) return;
+    fprintf(stderr, "vkperf: frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u\n",
+        perfFrames, perfFence / 1e6 / perfFrames, perfAcquire / 1e6 / perfFrames,
+        perfSubmit / 1e6 / perfFrames, perfPresent / 1e6 / perfFrames,
+        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines);
+    perfStart = now; perfFrames = perfSyncCount = 0;
+    perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
+}
+#endif
 
 // $GTASA_PORT_VULKAN_STATS's line: the frame, its time since the last one's present, and the counters (RQVK.h)
 void PrintStats()
@@ -239,9 +256,15 @@ void BeginFrame()
     Frame &frame = frames[frameIndex];
     if (frame.submitted)
     {
+#if defined(__ANDROID__)
+        unsigned long long fenceStart = RQ_Nanoseconds();
+#endif
         PortWaitNote("the GPU: a frame's fence (vkWaitForFences)");
         Check(vkWaitForFences(device, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
         PortWaitNote(NULL);
+#if defined(__ANDROID__)
+        perfFence += RQ_Nanoseconds() - fenceStart;
+#endif
         Check(vkResetFences(device, 1, &frame.fence), "vkResetFences");
         frame.submitted = false;
     }
@@ -707,6 +730,9 @@ void Present()
     }
     Frame &frame = frames[frameIndex];
     uint32_t imageIndex = 0;
+#if defined(__ANDROID__)
+    unsigned long long acquireStart = RQ_Nanoseconds();
+#endif
     PortWaitNote("the swapchain's next image (vkAcquireNextImageKHR)");
     VkResult acquired = swapchain
 #if defined(__ANDROID__)
@@ -717,6 +743,7 @@ void Present()
                                   : VK_ERROR_OUT_OF_DATE_KHR;
     PortWaitNote(NULL);
 #if defined(__ANDROID__)
+    perfAcquire += RQ_Nanoseconds() - acquireStart;
     if (acquired == VK_ERROR_SURFACE_LOST_KHR) surfaceLost = swapStale = true;
 #endif
     bool present = acquired == VK_SUCCESS || acquired == VK_SUBOPTIMAL_KHR;
@@ -848,7 +875,13 @@ void Present()
         submit.signalSemaphoreCount = 1;
         submit.pSignalSemaphores = &presentSemaphores[imageIndex];
     }
+#if defined(__ANDROID__)
+    unsigned long long submitStart = RQ_Nanoseconds();
+#endif
     Check(vkQueueSubmit(queue, 1, &submit, frame.fence), "vkQueueSubmit");
+#if defined(__ANDROID__)
+    perfSubmit += RQ_Nanoseconds() - submitStart;
+#endif
     frame.submitted = true;
     recording = false;
     if (present)
@@ -859,10 +892,14 @@ void Present()
         info.swapchainCount = 1;
         info.pSwapchains = &swapchain;
         info.pImageIndices = &imageIndex;
+#if defined(__ANDROID__)
+        unsigned long long presentStart = RQ_Nanoseconds();
+#endif
         PortWaitNote("the present (vkQueuePresentKHR)");
         VkResult presented = vkQueuePresentKHR(queue, &info);
         PortWaitNote(NULL);
 #if defined(__ANDROID__)
+        perfPresent += RQ_Nanoseconds() - presentStart;
         if (presented == VK_ERROR_SURFACE_LOST_KHR) {
             surfaceLost = swapStale = true;
         } else
@@ -899,6 +936,9 @@ void Present()
         PortRendererWriteScreenshot(windowShot, shotFrame, "window", width, height, Data(pixels));
         FreeBufferNow(shotBuffer);
     }
+#if defined(__ANDROID__)
+    if (present) ReportAndroidPerf();
+#endif
     frameIndex = (frameIndex + 1) % FRAMES;
     // a new video mode's back buffer, or antialiasing's count, from the next frame on (rwmbr_gl.cpp's SizeBackBuffer
     // after its swap)
@@ -1089,6 +1129,9 @@ void SubmitAndWait()
 {
     if (!recording)
         return;
+#if defined(__ANDROID__)
+    unsigned long long syncStart = RQ_Nanoseconds();
+#endif
     Frame &frame = frames[frameIndex];
     EndRendering();
     Check(vkEndCommandBuffer(frame.cmd), "vkEndCommandBuffer");
@@ -1101,6 +1144,10 @@ void SubmitAndWait()
     Check(vkResetFences(device, 1, &frame.fence), "vkResetFences");
     RunDeletes(frame);
     BeginCommandBuffer(frame);
+#if defined(__ANDROID__)
+    perfSync += RQ_Nanoseconds() - syncStart;
+    ++perfSyncCount;
+#endif
 }
 
 bool CreateBuffer(VKBuffer &buffer, VkDeviceSize size, VkBufferUsageFlags usage, MemoryUse use)
