@@ -347,12 +347,40 @@ void DestroySwapchainViews()
     presentSemaphores.clear();
 }
 
+#if defined(__ANDROID__)
+static bool surfaceLost;
+static bool RecoverAndroidSurface()
+{
+    vkDeviceWaitIdle(device);
+    DestroySwapchainViews();
+    if (swapchain) vkDestroySwapchainKHR(device, swapchain, NULL);
+    swapchain = VK_NULL_HANDLE;
+    if (surface) vkDestroySurfaceKHR(instance, surface, NULL);
+    surface = VK_NULL_HANDLE;
+    if (!PortWindowCreateVulkanSurface(instance, &surface)) return false;
+    surfaceLost = false;
+    fprintf(stderr, "renderer: Vulkan Android surface recovered\n");
+    return true;
+}
+#endif
 bool MakeSwapchain()
 {
     vkDeviceWaitIdle(device);
     VkSurfaceCapabilitiesKHR caps;
+#if defined(__ANDROID__)
+    if (surfaceLost || !surface) {
+        if (!RecoverAndroidSurface()) { swapStale = true; return false; }
+    }
+    VkResult capResult = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &caps);
+    if (capResult == VK_ERROR_SURFACE_LOST_KHR) {
+        surfaceLost = swapStale = true;
+        return false;
+    }
+    if (!Check(capResult, "surface capabilities")) return false;
+#else
     if (!Check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &caps), "surface capabilities"))
         return false;
+#endif
     int width, height;
     PortWindowGetDrawableSize(&width, &height);
     VkExtent2D extent = caps.currentExtent;
@@ -680,10 +708,17 @@ void Present()
     Frame &frame = frames[frameIndex];
     uint32_t imageIndex = 0;
     PortWaitNote("the swapchain's next image (vkAcquireNextImageKHR)");
-    VkResult acquired = swapchain ? vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, frame.acquire,
+    VkResult acquired = swapchain
+#if defined(__ANDROID__)
+        && !surfaceLost && !swapStale
+#endif
+        ? vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, frame.acquire,
                                                           VK_NULL_HANDLE, &imageIndex)
                                   : VK_ERROR_OUT_OF_DATE_KHR;
     PortWaitNote(NULL);
+#if defined(__ANDROID__)
+    if (acquired == VK_ERROR_SURFACE_LOST_KHR) surfaceLost = swapStale = true;
+#endif
     bool present = acquired == VK_SUCCESS || acquired == VK_SUBOPTIMAL_KHR;
     if (acquired == VK_ERROR_OUT_OF_DATE_KHR ||
         (acquired == VK_SUBOPTIMAL_KHR
@@ -827,6 +862,11 @@ void Present()
         PortWaitNote("the present (vkQueuePresentKHR)");
         VkResult presented = vkQueuePresentKHR(queue, &info);
         PortWaitNote(NULL);
+#if defined(__ANDROID__)
+        if (presented == VK_ERROR_SURFACE_LOST_KHR) {
+            surfaceLost = swapStale = true;
+        } else
+#endif
         if (presented == VK_ERROR_OUT_OF_DATE_KHR ||
             (presented == VK_SUBOPTIMAL_KHR
 #if defined(__ANDROID__)
