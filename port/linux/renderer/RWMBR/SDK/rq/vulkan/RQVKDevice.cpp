@@ -20,6 +20,7 @@
 #include <adrenotools/driver.h>
 #include <dlfcn.h>
 #include <unistd.h>
+#include <time.h>
 #endif
 #include "../../../../../platform/platform.h"
 #include "../../../../OSWrapper/OS_BASE/OS/OSSystem.h"
@@ -121,6 +122,22 @@ static uint32_t gpuTimestampBits;
 static double gpuTotalMs, gpuMaxMs, gpuSceneMs, gpuFinalMs;
 static unsigned gpuSamples;
 static unsigned perfRenderPasses, perfBarriers, perfResolves, perfDiscardClears, perfLoadClears;
+static unsigned androidFpsCap = 120;
+static unsigned long long paceLast, perfPace;
+static void PaceAndroidFrame()
+{
+    if (!androidFpsCap) return;
+    const unsigned long long interval = 1000000000ULL / androidFpsCap;
+    const unsigned long long now = RQ_Nanoseconds();
+    if (paceLast && now < paceLast + interval) {
+        unsigned long long remaining = paceLast + interval - now;
+        struct timespec delay = { (time_t)(remaining / 1000000000ULL), (long)(remaining % 1000000000ULL) };
+        nanosleep(&delay, NULL);
+        perfPace += RQ_Nanoseconds() - now;
+    }
+    // Do not try to catch up after a slow frame or a background pause.
+    paceLast = RQ_Nanoseconds();
+}
 static void ReadGpuTime(Frame &frame) {
     if (!gpuQueries || !frame.timed) return;
     frame.timed = false;
@@ -139,14 +156,14 @@ static void ReportAndroidPerf()
     if (!perfStart) perfStart = now;
     ++perfFrames;
     if (now - perfStart < 1000000000ULL) return;
-    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u gpu=%.2f gpuMax=%.2f gpuSamples=%u scene=%.2f finalPass=%.2f passes=%.2f barriers=%.2f resolves=%.2f msaa=%u discardClears=%u loadClears=%u\n",
+    fprintf(stderr, "vkperf: mode=%d images=%u frames=%u fence=%.2f acquire=%.2f submit=%.2f present=%.2f sync=%.2f ms/frame syncCalls=%u compiles=%u pipelines=%u gpu=%.2f gpuMax=%.2f gpuSamples=%u scene=%.2f finalPass=%.2f passes=%.2f barriers=%.2f resolves=%.2f msaa=%u discardClears=%u loadClears=%u cap=%u fps=%.2f pace=%.2f\n",
         perfMode, perfImages, perfFrames, perfFence / 1e6 / perfFrames, perfAcquire / 1e6 / perfFrames,
         perfSubmit / 1e6 / perfFrames, perfPresent / 1e6 / perfFrames,
-        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines, gpuSamples ? gpuTotalMs / gpuSamples : 0.0, gpuMaxMs, gpuSamples, gpuSamples ? gpuSceneMs / gpuSamples : 0.0, gpuSamples ? gpuFinalMs / gpuSamples : 0.0, double(perfRenderPasses)/perfFrames, double(perfBarriers)/perfFrames, double(perfResolves)/perfFrames, (unsigned)backSamples, perfDiscardClears, perfLoadClears);
+        perfSync / 1e6 / perfFrames, perfSyncCount, stats.compiles, stats.pipelines, gpuSamples ? gpuTotalMs / gpuSamples : 0.0, gpuMaxMs, gpuSamples, gpuSamples ? gpuSceneMs / gpuSamples : 0.0, gpuSamples ? gpuFinalMs / gpuSamples : 0.0, double(perfRenderPasses)/perfFrames, double(perfBarriers)/perfFrames, double(perfResolves)/perfFrames, (unsigned)backSamples, perfDiscardClears, perfLoadClears, androidFpsCap, double(perfFrames)*1e9/double(now-perfStart), perfPace/1e6/perfFrames);
     gpuTotalMs = gpuMaxMs = gpuSceneMs = gpuFinalMs = 0; gpuSamples = 0;
     perfRenderPasses = perfBarriers = perfResolves = perfDiscardClears = perfLoadClears = 0;
     perfStart = now; perfFrames = perfSyncCount = 0;
-    perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
+    perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = perfPace = 0;
 }
 #endif
 
@@ -532,10 +549,11 @@ bool MakeSwapchain()
     perfMode = (int)mode;
     perfImages = count;
     perfStart = 0;
+    paceLast = 0;
     gpuTotalMs = gpuMaxMs = gpuSceneMs = gpuFinalMs = 0; gpuSamples = 0;
     perfRenderPasses = perfBarriers = perfResolves = perfDiscardClears = perfLoadClears = 0;
     perfFrames = perfSyncCount = 0;
-    perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = 0;
+    perfFence = perfAcquire = perfSubmit = perfPresent = perfSync = perfPace = 0;
 #endif
     swapImages.resize(count);
     vkGetSwapchainImagesKHR(device, swapchain, &count, Data(swapImages));
@@ -1019,7 +1037,10 @@ void Present()
         FreeBufferNow(shotBuffer);
     }
 #if defined(__ANDROID__)
-    if (present) ReportAndroidPerf();
+    if (present) {
+        PaceAndroidFrame();
+        ReportAndroidPerf();
+    }
 #endif
     frameIndex = (frameIndex + 1) % FRAMES;
     // a new video mode's back buffer, or antialiasing's count, from the next frame on (rwmbr_gl.cpp's SizeBackBuffer
@@ -1664,6 +1685,9 @@ bool Open()
     if (slash == std::string::npos) return Fail("Turnip: invalid library directory");
     hooks.resize(slash + 1);
     std::string dir = std::string(user) + "/turnip/";
+    androidFpsCap = access((dir + "fps_uncapped").c_str(), F_OK) == 0 ? 0 : 120;
+    paceLast = 0;
+    fprintf(stderr, "renderer: Vulkan Test36 frame pacing cap=%u (0=uncapped)\n", androidFpsCap);
     if (access((dir + "libvulkan_freedreno.so").c_str(), R_OK) != 0)
         return Fail("Turnip: private driver missing");
     static void *customLoader = NULL;
@@ -1850,7 +1874,7 @@ bool Open()
         qi.queryCount = FRAMES*3;
         if (vkCreateQueryPool(device, &qi, NULL, &gpuQueries) != VK_SUCCESS) gpuQueries = VK_NULL_HANDLE;
     }
-    fprintf(stderr, "renderer: Vulkan Test35 GPU timestamps=%d bits=%u period=%.3f ns\n", !!gpuQueries, gpuTimestampBits, properties.limits.timestampPeriod);
+    fprintf(stderr, "renderer: Vulkan Test36 GPU timestamps=%d bits=%u period=%.3f ns\n", !!gpuQueries, gpuTimestampBits, properties.limits.timestampPeriod);
 #endif
     MemoryInit();
     CacheInit();
